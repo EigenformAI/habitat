@@ -16,14 +16,14 @@ class ConfigError(Exception):
 
 @dataclass
 class ModelConfig:
-    name: str = "Qwen/Qwen3-8B"          # must match each store's [model].serve_model
-    dtype: str = "bf16"
+    name: str = "unsloth/Qwen3-32B-unsloth-bnb-4bit"  # primary 24GB+ default; 3080s use Llama-3.1-8B-Instruct 4bit
+    dtype: str = "4bit"
     device_map: str = "cuda"
     max_new_tokens: int = 600
     temperature: float = 0.7
     top_p: float = 0.9
     # Rough budget for the conversation sent each step; oldest check-ins are dropped first.
-    context_tokens: int = 12000
+    context_tokens: int = 8192
     include_community: bool = False       # offer unverified community-index vectors
 
 
@@ -35,6 +35,21 @@ class TrainingConfig:
     check_minutes: float = 5
     # Hours of the day (local time, 0-23) when training may start. Empty = any time.
     allowed_hours: list[int] = field(default_factory=list)
+
+
+@dataclass
+class WebConfig:
+    host: str = "127.0.0.1"
+    port: int = 8080
+    history_limit: int = 60
+
+
+@dataclass
+class CommonsConfig:
+    enabled: bool = False                 # opt-in to Modulo Commons (Moltbook-style shared feed)
+    url: str = "http://127.0.0.1:4322"   # set to your hosted Modulo Commons API URL
+    autopost: bool = True                 # auto-publish agent dispatches when enabled
+    allow_read: bool = True               # let agents read recent posts from the Commons
 
 
 @dataclass
@@ -69,6 +84,10 @@ class AgentConfig:
     def transcripts(self) -> Path:
         return self.home / "transcripts"
 
+    @property
+    def commons_path(self) -> Path:
+        return self.home / "commons.json"
+
     def persona(self) -> str:
         return self.persona_path.read_text(encoding="utf-8").strip() if self.persona_path.exists() else ""
 
@@ -86,6 +105,8 @@ class HabitatConfig:
     training: TrainingConfig
     discord: DiscordConfig
     agents: list[AgentConfig]
+    web: WebConfig = field(default_factory=WebConfig)
+    commons: CommonsConfig = field(default_factory=CommonsConfig)
 
     def agent(self, name: str) -> AgentConfig:
         for a in self.agents:
@@ -133,6 +154,8 @@ def load(path: Path) -> HabitatConfig:
         training=_section(TrainingConfig, data.get("training", {}), "training"),
         discord=_section(DiscordConfig, data.get("discord", {}), "discord"),
         agents=agents,
+        web=_section(WebConfig, data.get("web", {}), "web"),
+        commons=_section(CommonsConfig, data.get("commons", {}), "commons"),
     )
     for a in cfg.agents:
         if a.afterlife_skill not in ("full", "brief"):

@@ -14,7 +14,9 @@ from typing import Any
 DEFAULT_BASE_MODEL = "unsloth/Qwen3-8B-unsloth-bnb-4bit"
 # Known training checkpoint -> full-precision model to serve with vLLM.
 KNOWN_SERVE_MODELS = {
+    "unsloth/Qwen3-32B-unsloth-bnb-4bit": "unsloth/Qwen3-32B-unsloth-bnb-4bit",
     "unsloth/Qwen3-8B-unsloth-bnb-4bit": "Qwen/Qwen3-8B",
+    "unsloth/Llama-3.1-8B-Instruct-bnb-4bit": "meta-llama/Llama-3.1-8B-Instruct",
     "unsloth/Qwen2.5-7B-Instruct-bnb-4bit": "Qwen/Qwen2.5-7B-Instruct",
     "unsloth/Qwen2.5-Coder-7B-Instruct-bnb-4bit": "Qwen/Qwen2.5-Coder-7B-Instruct",
 }

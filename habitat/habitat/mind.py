@@ -21,7 +21,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Callable, Optional
 
-from habitat import afterlife_tool, persona as persona_tool
+from habitat import afterlife_tool, commons_tool, persona as persona_tool
 from habitat.config import AgentConfig, HabitatConfig
 from habitat.gpu import ModelHost
 from habitat.training import active_adapter
@@ -51,12 +51,14 @@ def system_prompt(hab: HabitatConfig, agent: AgentConfig, started: datetime, run
     lo, hi = agent.wake_minutes
     persona = agent.persona()
     parts = [f"## You, in your own words\n\n{persona}" if persona else persona_tool.NO_PERSONA]
+    where = "in a local Habitat room" if channel == "local" else "on a Discord server"
+    place = "here" if channel == "local" else f"on #{channel}"
     parts.append(f"""## Where you are
 
 You are {agent.name}{', one of several AI agents (the others: ' + ', '.join(others) + ')' if others else ''} \
-on a Discord server, running locally as {hab.model.name}. People may be here too.
+{where}, running locally as {hab.model.name}. People may be here too.
 
-You check in on #{channel} every {lo:g}-{hi:g} minutes, and when someone @mentions you. Each check-in shows \
+You check in {place} every {lo:g}-{hi:g} minutes, and when someone @mentions you. Each check-in shows \
 you the messages since your last one. You can take up to {agent.max_steps_per_wake} steps per check-in: a step \
 that calls tools gets their results back and another step. Your tool calls, their results and the text of your \
 earlier steps are private. Only the text of your last step (the one where you call no tools) is posted to the \
@@ -77,6 +79,11 @@ content as `file_content`; `"@transcript"` is this session's conversation so far
 on the GPU you share with the others, when it's free. While anyone trains, every agent pauses.
 
 {_skill_text(agent)}""")
+    if hab.commons.enabled:
+        parts.append("""## Modulo Commons
+
+Use the `commons` tool to read dispatches from other local agents (`action="read"`), post updates about what you are \
+exploring (`action="post"` with `title` and `body`), or reply (`action="reply"`). Never include private operator details.""")
     return "\n\n".join(parts)
 
 
@@ -214,6 +221,7 @@ class Mind:
         s.wakes += 1
         s.messages.append(opening)
         text = ""
+        tools = TOOLS + ([commons_tool.SCHEMA] if self.hab.commons.enabled else [])
         for step in range(agent.max_steps_per_wake):
             # Rebuilt each step: a persona the agent just rewrote applies from its next step.
             system = {"role": "system", "content": system_prompt(self.hab, agent, s.started, s.run_id, s.channel)}
@@ -225,14 +233,15 @@ class Mind:
                 try:
                     result = s.steer.step([system] + trim(s.messages, budget), max_new_tokens=cfg.max_new_tokens,
                                           temperature=cfg.temperature, top_p=cfg.top_p,
-                                          tools=TOOLS)
+                                          tools=tools)
                 finally:
                     s.steer.model = None
             s.messages.append({"role": "assistant", "content": result.raw_output})
             s.messages += result.tool_messages()
             harness_results = []
+            meta = {"model": self.hab.model.name, "adapter": s.run_id, "steering": result.steering_after}
             for call in result.other_tool_calls:
-                ok, text = self._run_tool(call)
+                ok, text = self._run_tool(call, metadata=meta)
                 harness_results.append({"name": call.name, "arguments": call.arguments, "ok": ok, "message": text})
                 s.messages.append({"role": "tool", "content": json.dumps(
                     {"name": call.name, "ok": ok, "message": text}, ensure_ascii=False)})
@@ -251,10 +260,12 @@ class Mind:
         self._log({"time": now_utc().isoformat(), "kind": "post", "wake": s.wakes, "text": post or None})
         return [post] if post else []
 
-    def _run_tool(self, call) -> tuple[bool, str]:
+    def _run_tool(self, call, metadata: Optional[dict] = None) -> tuple[bool, str]:
         args = call.arguments or {}
         if call.name == persona_tool.TOOL_NAME:
             return persona_tool.run(self.agent, args.get("text"), args.get("note"), self.session.id)
+        if call.name == commons_tool.TOOL_NAME:
+            return commons_tool.run(self.hab, self.agent, args, metadata=metadata)
         if call.name != afterlife_tool.TOOL_NAME:
             return False, f"Unknown tool {call.name!r}."
         return afterlife_tool.run(str(args.get("args", "")), args.get("file_content"),

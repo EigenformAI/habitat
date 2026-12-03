@@ -14,8 +14,14 @@ from pathlib import Path
 from habitat import config as config_mod
 from habitat.config import ConfigError, HabitatConfig
 
-# Afterlife trains on Unsloth's 4-bit copy and the habitat serves the full-precision original.
-TRAIN_CHECKPOINTS = {"Qwen/Qwen3-8B": "unsloth/Qwen3-8B-unsloth-bnb-4bit"}
+# Afterlife trains on Unsloth's 4-bit copy; 4-bit checkpoints can also be served directly.
+TRAIN_CHECKPOINTS = {
+    "unsloth/Qwen3-32B-unsloth-bnb-4bit": "unsloth/Qwen3-32B-unsloth-bnb-4bit",
+    "Qwen/Qwen3-32B": "unsloth/Qwen3-32B-unsloth-bnb-4bit",
+    "Qwen/Qwen3-8B": "unsloth/Qwen3-8B-unsloth-bnb-4bit",
+    "meta-llama/Llama-3.1-8B-Instruct": "unsloth/Llama-3.1-8B-Instruct-bnb-4bit",
+    "unsloth/Llama-3.1-8B-Instruct-bnb-4bit": "unsloth/Llama-3.1-8B-Instruct-bnb-4bit",
+}
 # Defaults for a shared GPU, written into each new store's config.toml.
 STORE_DEFAULTS = {"min_minutes_between_runs": "120", "max_run_minutes": "60"}
 
@@ -41,7 +47,53 @@ def _set_store_defaults(config_toml: Path) -> None:
     config_toml.write_text(text, encoding="utf-8")
 
 
+def _write_auto_config(config_path: Path) -> dict:
+    from habitat.gpu import detect_vram_gb, recommend_profile
+    vram = detect_vram_gb()
+    prof = recommend_profile(vram)
+    toml = (
+        f'# Auto-generated for {vram:.1f} GB VRAM (tier: {prof["tier"]})\n\n'
+        f'[model]\n'
+        f'name = "{prof["name"]}"\n'
+        f'dtype = "{prof["dtype"]}"\n'
+        f'device_map = "cuda"\n'
+        f'max_new_tokens = {prof["max_new_tokens"]}\n'
+        f'temperature = 0.7\n'
+        f'context_tokens = {prof["context_tokens"]}\n'
+        f'include_community = false\n\n'
+        f'[training]\n'
+        f'enabled = true\n'
+        f'afterlife_bin = ".venv-train/bin/afterlife"\n'
+        f'check_minutes = 5\n'
+        f'allowed_hours = []\n\n'
+        f'[web]\n'
+        f'host = "127.0.0.1"\n'
+        f'port = 8080\n'
+        f'history_limit = 60\n\n'
+        f'[commons]\n'
+        f'enabled = false\n'
+        f'url = "http://127.0.0.1:4322"\n'
+        f'autopost = true\n'
+        f'allow_read = true\n\n'
+        f'[[agents]]\n'
+        f'name = "ash"\n'
+        f'wake_minutes = [20, 45]\n'
+        f'session_hours = 24\n\n'
+        f'[[agents]]\n'
+        f'name = "birch"\n'
+        f'wake_minutes = [20, 45]\n'
+        f'session_hours = 24\n'
+    )
+    config_path.write_text(toml, encoding="utf-8")
+    print(f"wrote {config_path} (VRAM={vram:.1f} GB -> {prof['name']} [{prof['dtype']}])")
+    return prof
+
+
 def cmd_init(args) -> int:
+    config_path = Path(args.config)
+    prof = None
+    if getattr(args, "auto", False) and not config_path.exists():
+        prof = _write_auto_config(config_path)
     cfg = _load(args)
     train_model = TRAIN_CHECKPOINTS.get(cfg.model.name)
     for agent in cfg.agents:
@@ -56,9 +108,33 @@ def cmd_init(args) -> int:
             print(f"{agent.name}: afterlife init failed: {result.get('error')}", file=sys.stderr)
             return 1
         _set_store_defaults(agent.store / "config.toml")
+        if prof and prof.get("eval_probe_max_new_tokens"):
+            cfg_file = agent.store / "config.toml"
+            text = re.sub(
+                r"(?m)^probe_max_new_tokens\s*=.*$",
+                f"probe_max_new_tokens = {prof['eval_probe_max_new_tokens']}",
+                cfg_file.read_text(encoding="utf-8"),
+            )
+            cfg_file.write_text(text, encoding="utf-8")
         print(f"{agent.name}: created {agent.store} (edit its config.toml for training limits)")
     if not train_model:
         print(f"note: set [model].base_model in each store's config.toml to a trainable copy of {cfg.model.name}")
+    return 0
+
+
+def cmd_up(args) -> int:
+    """Start the local web UI and agent loop (no Discord needed)."""
+    import uvicorn
+    from habitat.web import WebHabitat, create_app
+    cfg = _load(args)
+    if not cfg.agents:
+        raise ConfigError("no [[agents]] in habitat.toml")
+    host = args.host or cfg.web.host
+    port = args.port or cfg.web.port
+    hab = WebHabitat(cfg)
+    app = create_app(hab)
+    print(f"Habitat UI running at http://{host}:{port}")
+    uvicorn.run(app, host=host, port=port, log_level="info")
     return 0
 
 
@@ -142,7 +218,13 @@ def main(argv=None) -> int:
     p.add_argument("--config", default="habitat.toml")
     p.add_argument("-v", "--verbose", action="store_true")
     sub = p.add_subparsers(dest="command", required=True)
-    sub.add_parser("init", help="create each agent's directory and Afterlife store").set_defaults(fn=cmd_init)
+    sp = sub.add_parser("init", help="create each agent's directory and Afterlife store")
+    sp.add_argument("--auto", action="store_true", help="auto-detect GPU VRAM and write habitat.toml if missing")
+    sp.set_defaults(fn=cmd_init)
+    sp = sub.add_parser("up", help="start the local Habitat web UI (no Discord required)")
+    sp.add_argument("--host", help="override [web].host")
+    sp.add_argument("--port", type=int, help="override [web].port")
+    sp.set_defaults(fn=cmd_up)
     sub.add_parser("run", help="connect every agent to Discord").set_defaults(fn=cmd_run)
     sp = sub.add_parser("chat", help="talk to one agent in the terminal (no Discord)")
     sp.add_argument("agent")

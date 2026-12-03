@@ -27,12 +27,57 @@ LEAK_BYTES = 1 << 30   # more than this left after unloading means the weights a
 DTYPES = {"bf16": "bfloat16", "fp16": "float16", "fp32": "float32"}
 
 
+def detect_vram_gb() -> float:
+    """Return total VRAM in GB for GPU 0, or 0.0 if CUDA is unavailable."""
+    try:
+        import torch
+        if not torch.cuda.is_available():
+            return 0.0
+        return torch.cuda.get_device_properties(0).total_memory / (1024 ** 3)
+    except Exception:
+        return 0.0
+
+
+def recommend_profile(vram_gb: float) -> dict[str, Any]:
+    """Choose a model + memory budget for the detected GPU VRAM."""
+    if vram_gb >= 20.0:
+        return {
+            "tier": "24gb+",
+            "name": "unsloth/Qwen3-32B-unsloth-bnb-4bit",
+            "dtype": "4bit",
+            "context_tokens": 8192,
+            "max_new_tokens": 600,
+            "eval_probe_max_new_tokens": 1024,
+        }
+    return {
+        "tier": "10-16gb",
+        "name": "meta-llama/Llama-3.1-8B-Instruct",
+        "dtype": "4bit",
+        "context_tokens": 4096,
+        "max_new_tokens": 500,
+        "eval_probe_max_new_tokens": 512,
+    }
+
+
 def hf_loader(name: str, dtype: str = "bf16", device_map: str = "cuda"):
     """Load an HF causal LM and its tokenizer (the default ModelHost loader)."""
     import torch
     from transformers import AutoModelForCausalLM, AutoTokenizer
     tokenizer = AutoTokenizer.from_pretrained(name)
-    model = AutoModelForCausalLM.from_pretrained(name, dtype=getattr(torch, DTYPES[dtype]), device_map=device_map)
+    if dtype == "4bit":
+        if "bnb-4bit" in name.lower():
+            model = AutoModelForCausalLM.from_pretrained(name, device_map=device_map)
+        else:
+            from transformers import BitsAndBytesConfig
+            qcfg = BitsAndBytesConfig(
+                load_in_4bit=True,
+                bnb_4bit_quant_type="nf4",
+                bnb_4bit_compute_dtype=torch.bfloat16,
+                bnb_4bit_use_double_quant=True,
+            )
+            model = AutoModelForCausalLM.from_pretrained(name, quantization_config=qcfg, device_map=device_map)
+    else:
+        model = AutoModelForCausalLM.from_pretrained(name, dtype=getattr(torch, DTYPES[dtype]), device_map=device_map)
     return model.eval(), tokenizer
 
 

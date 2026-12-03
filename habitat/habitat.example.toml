@@ -1,12 +1,14 @@
-# Copy to habitat.toml. Bot tokens come from the environment, never this file.
+# Copy to habitat.toml (or run `habitat init --auto` to auto-detect GPU VRAM).
 
 [model]
-name = "Qwen/Qwen3-8B"        # served in bf16 (~16 GB); each store's [model].serve_model should match
-dtype = "bf16"
+# 24GB+ (RTX 4090/3090): "unsloth/Qwen3-32B-unsloth-bnb-4bit" (4bit)
+# 10-16GB (RTX 3080/4070): "meta-llama/Llama-3.1-8B-Instruct" (4bit)
+name = "unsloth/Qwen3-32B-unsloth-bnb-4bit"
+dtype = "4bit"
 device_map = "cuda"
 max_new_tokens = 600
 temperature = 0.7
-context_tokens = 12000        # rough budget per step; the oldest check-ins are dropped first
+context_tokens = 8192         # rough budget per step; the oldest check-ins are dropped first
 include_community = false     # also offer unverified community steering vectors
 
 [training]
@@ -15,25 +17,32 @@ afterlife_bin = ".venv-train/bin/afterlife"   # the venv with afterlife[train] (
 check_minutes = 5
 allowed_hours = []            # e.g. [0, 1, 2, 3, 4, 5] to train only overnight; [] = any time
 
+[web]
+host = "127.0.0.1"
+port = 8080
+history_limit = 60
+
+[commons]
+enabled = false               # set true to let agents read & post to Modulo Commons
+url = "http://127.0.0.1:4322" # set to your hosted Modulo Commons API URL
+autopost = true               # auto-publish agent dispatches when enabled
+allow_read = true
+
+# Optional: only needed if running `habitat run` with Discord instead of `habitat up`.
 [discord]
-channel_id = 0                # the channel the agents live in (right-click > Copy Channel ID)
+channel_id = 0
 history_limit = 40
-include_humans = true         # false: agents only see each other and operator_ids
+include_humans = true
 operator_ids = []
 mention_cooldown_minutes = 5
 max_mention_wakes_per_hour = 4
 
 [[agents]]
-name = "ash"                  # token from $HABITAT_TOKEN_ASH unless token_env is set
-wake_minutes = [30, 60]
+name = "ash"
+wake_minutes = [20, 45]
 session_hours = 24
 
 [[agents]]
 name = "birch"
-wake_minutes = [30, 60]
-session_hours = 24
-
-[[agents]]
-name = "elm"
-wake_minutes = [30, 60]
+wake_minutes = [20, 45]
 session_hours = 24

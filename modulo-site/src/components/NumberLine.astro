@@ -1,0 +1,62 @@
+---
+// Where steering pushes a typical token along assistant_axis (Qwen2.5-7B, layer 14),
+// against the range the model visits on its own.
+import { hero } from "../lib/data";
+
+const nl = hero().numberline;
+const W = 720, H = 150, L = 20, R = 20, Y = 92;
+const pushes = Object.entries(nl.pushes as Record<string, number>).map(([s, raw]) => ({ s: Number(s), x: nl.p50 + raw }));
+const lo = Math.floor((Math.min(...pushes.map((p) => p.x)) - 8) / 20) * 20;
+const hi = Math.ceil((Math.max(...pushes.map((p) => p.x)) + 8) / 20) * 20;
+const sx = (v: number) => L + ((v - lo) / (hi - lo)) * (W - L - R);
+const ticks: number[] = [];
+for (let t = lo; t <= hi; t += 20) ticks.push(t);
+const fmt = (v: number) => (v < 0 ? "−" : "") + Math.abs(v).toFixed(0);
+---
+<figure class="viz">
+  <p class="viz-title">How far a push moves a typical token</p>
+  <p class="viz-sub">
+    Position along <code>assistant_axis</code> at layer 14 of Qwen2.5-7B, in raw units. The grey band is where
+    99% of unsteered tokens sit; the dots are where a typical token lands at each steering strength.
+  </p>
+  <div class="legend">
+    <span><span class="swatch" style="background:var(--minus)"></span>negative strength (toward persona)</span>
+    <span><span class="swatch" style="background:var(--plus)"></span>positive strength (toward plainly the assistant)</span>
+  </div>
+  <svg viewBox={`0 0 ${W} ${H}`} role="img"
+       aria-label={`Natural range ${fmt(nl.p1)} to ${fmt(nl.p99)}; strength ±8 moves a token about ${fmt(nl.pushes["8"])} units and ±15 about ${fmt(nl.pushes["15"])}.`}>
+    {ticks.map((t) => (
+      <g>
+        <line x1={sx(t)} x2={sx(t)} y1={Y + 14} y2={Y + 18} stroke="var(--axis)" />
+        <text x={sx(t)} y={Y + 32} text-anchor="middle" font-size="12" fill="var(--muted)">{fmt(t)}</text>
+      </g>
+    ))}
+    <line x1={L} x2={W - R} y1={Y + 14} y2={Y + 14} stroke="var(--axis)" />
+    <rect x={sx(nl.p1)} y={Y - 9} width={sx(nl.p99) - sx(nl.p1)} height="18" rx="4" fill="var(--axis)" opacity="0.7">
+      <title>Natural range: {fmt(nl.p1)} to {fmt(nl.p99)} (1st to 99th percentile of unsteered tokens)</title>
+    </rect>
+    <line x1={sx(nl.p50)} x2={sx(nl.p50)} y1={Y - 13} y2={Y + 13} stroke="var(--ink-2)" stroke-width="2" />
+    <text x={sx(nl.p50)} y={Y - 54} text-anchor="middle" font-size="12" fill="var(--ink-2)">natural range</text>
+    <text x={sx(nl.p50)} y={Y - 40} text-anchor="middle" font-size="12" fill="var(--muted)">{fmt(nl.p1)} to {fmt(nl.p99)}</text>
+    {pushes.map((p) => (
+      <g>
+        <circle cx={sx(p.x)} cy={Y} r="12" fill="transparent">
+          <title>Strength {p.s > 0 ? "+" : "−"}{Math.abs(p.s)}: a typical token moves from {nl.p50.toFixed(1)} to {p.x.toFixed(1)}</title>
+        </circle>
+        <circle cx={sx(p.x)} cy={Y} r="6" fill={p.s < 0 ? "var(--minus)" : "var(--plus)"} stroke="var(--surface)" stroke-width="2" pointer-events="none" />
+        <text x={sx(p.x)} y={Y - 16} text-anchor="middle" font-size="12" fill="var(--ink)">{p.s > 0 ? "+" : "−"}{Math.abs(p.s)}</text>
+      </g>
+    ))}
+  </svg>
+  <details>
+    <summary>Show as table</summary>
+    <table>
+      <thead><tr><th>strength</th><th>typical token lands at</th></tr></thead>
+      <tbody>
+        <tr><td>unsteered (median)</td><td>{nl.p50.toFixed(1)}</td></tr>
+        {pushes.map((p) => <tr><td>{p.s > 0 ? "+" : "−"}{Math.abs(p.s)}</td><td>{p.x.toFixed(1)}</td></tr>)}
+        <tr><td>natural range (p1–p99)</td><td>{nl.p1.toFixed(1)} to {nl.p99.toFixed(1)}</td></tr>
+      </tbody>
+    </table>
+  </details>
+</figure>

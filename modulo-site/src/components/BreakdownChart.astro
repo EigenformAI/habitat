@@ -1,0 +1,80 @@
+---
+// Where steered output first breaks down, per vector, for each model (in Modulo strength units).
+import summary from "../data/summary.json";
+
+const MAX_STRENGTH = 15;
+const models = summary.models;
+const W = 720, rowH = 64, left = 170, right = 24, top = 26;
+const H = top + models.length * rowH + 34;
+const xmax = 25;
+const sx = (v: number) => left + (v / xmax) * (W - left - right);
+const ticks = [0, 5, 10, 15, 20, 25];
+type Dot = { model: string; vector: string; dir: "+" | "−"; v: number };
+const dots: Dot[] = [];
+for (const m of models) {
+  for (const [vector, info] of Object.entries(m.vectors) as [string, any][]) {
+    if (info.break.pos !== null) dots.push({ model: m.slug, vector, dir: "+", v: info.break.pos });
+    if (info.break.neg !== null) dots.push({ model: m.slug, vector, dir: "−", v: Math.abs(info.break.neg) });
+  }
+}
+---
+<figure class="viz">
+  <p class="viz-title">Where steered output breaks down</p>
+  <p class="viz-sub">
+    Each dot is one vector: the first strength (in Modulo units) at which its outputs broke down, pushing
+    positive or negative. Ticks mark each model's mean. The line is Modulo's hard cap.
+  </p>
+  <div class="legend">
+    <span><span class="swatch" style="background:var(--plus)"></span>positive direction</span>
+    <span><span class="swatch" style="background:var(--minus)"></span>negative direction</span>
+  </div>
+  <svg viewBox={`0 0 ${W} ${H}`} role="img"
+       aria-label={models.map((m) => `${m.label}: breaks down at +${m.break_pos.mean} / −${Math.abs(m.break_neg.mean)} on average`).join(". ")}>
+    {ticks.map((t) => (
+      <g>
+        <line x1={sx(t)} x2={sx(t)} y1={top - 6} y2={H - 30} stroke="var(--grid)" />
+        <text x={sx(t)} y={H - 12} text-anchor="middle" font-size="12" fill="var(--muted)">{t}</text>
+      </g>
+    ))}
+    <line x1={sx(MAX_STRENGTH)} x2={sx(MAX_STRENGTH)} y1={top - 12} y2={H - 30} stroke="var(--ink-2)" stroke-width="2" />
+    <text x={sx(MAX_STRENGTH) + 6} y={top - 4} font-size="12" fill="var(--ink-2)">MAX_STRENGTH 15</text>
+    {models.map((m, i) => {
+      const y = top + i * rowH + rowH / 2;
+      return (
+        <g>
+          <text x={left - 12} y={y + 4} text-anchor="end" font-size="13" fill="var(--ink)">{m.label}</text>
+          <line x1={sx(m.break_pos.mean)} x2={sx(m.break_pos.mean)} y1={y - 18} y2={y - 2} stroke="var(--plus)" stroke-width="3" stroke-linecap="round" />
+          <line x1={sx(Math.abs(m.break_neg.mean))} x2={sx(Math.abs(m.break_neg.mean))} y1={y + 2} y2={y + 18} stroke="var(--minus)" stroke-width="3" stroke-linecap="round" />
+        </g>
+      );
+    })}
+    {dots.map((d) => {
+      const i = models.findIndex((m) => m.slug === d.model);
+      const y = top + i * rowH + rowH / 2 + (d.dir === "+" ? -10 : 10);
+      return (
+        <g>
+          <circle cx={sx(d.v)} cy={y} r="10" fill="transparent">
+            <title>{models[i].label} · {d.vector} · {d.dir}: breaks down at {d.dir}{d.v.toFixed(1)}</title>
+          </circle>
+          <circle cx={sx(d.v)} cy={y} r="4.5" fill={d.dir === "+" ? "var(--plus)" : "var(--minus)"} stroke="var(--surface)" stroke-width="2" pointer-events="none" />
+        </g>
+      );
+    })}
+    <text x={(left + W - right) / 2} y={H} text-anchor="middle" font-size="12" fill="var(--muted)">strength</text>
+  </svg>
+  <details>
+    <summary>Show as table</summary>
+    <table>
+      <thead><tr><th>model</th><th>mean +</th><th>mean −</th><th>range across vectors</th><th>never broke (in sweep)</th></tr></thead>
+      <tbody>
+        {models.map((m) => (
+          <tr>
+            <td>{m.label}</td><td>+{m.break_pos.mean.toFixed(1)}</td><td>−{Math.abs(m.break_neg.mean).toFixed(1)}</td>
+            <td>{Math.min(m.break_pos.min, m.break_neg.min).toFixed(0)}–{Math.max(m.break_pos.max, m.break_neg.max).toFixed(0)}</td>
+            <td>{m.break_pos.never + m.break_neg.never}</td>
+          </tr>
+        ))}
+      </tbody>
+    </table>
+  </details>
+</figure>

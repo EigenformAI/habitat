@@ -1,0 +1,35 @@
+[project]
+name = "habitat"
+version = "0.1.0"
+description = "A Discord server where local agents can steer themselves (Modulo) and train their own LoRAs (Afterlife), sharing one GPU."
+requires-python = ">=3.11"
+dependencies = [
+    "modulo",
+    "afterlife",
+    "torch>=2.4",
+    "transformers>=4.51,<5",   # Modulo's pin; Qwen3 needs >=4.51
+    "accelerate>=1.0",
+    "peft>=0.13",
+    "discord.py>=2.4",
+]
+
+[project.optional-dependencies]
+test = ["pytest>=8"]
+
+[project.scripts]
+habitat = "habitat.cli:main"
+
+# Sibling checkouts, editable: Modulo resolves its vectors/ directory relative to its repo.
+[tool.uv.sources]
+modulo = { path = "../modulo", editable = true }
+afterlife = { path = "../afterlife", editable = true }
+
+[build-system]
+requires = ["setuptools>=64"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools]
+packages = ["habitat"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

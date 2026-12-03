@@ -1,0 +1,30 @@
+---
+// How far each vector's own pole prompts move the model along the vector, against where pushing breaks down.
+import summary from "../data/summary.json";
+
+const median = (xs: number[]) => {
+  const s = [...xs].sort((a, b) => a - b);
+  return s.length % 2 ? s[(s.length - 1) / 2] : (s[s.length / 2 - 1] + s[s.length / 2]) / 2;
+};
+const rows = summary.models.map((m) => {
+  const vs = Object.values(m.vectors) as any[];
+  const gaps = vs.map((v) => v.pole_gap_sd);
+  const brk = vs.flatMap((v) => [v.break_sd.pos, v.break_sd.neg]).filter((x) => x !== null) as number[];
+  return { label: m.label, lo: Math.min(...gaps), hi: Math.max(...gaps), med: median(gaps),
+           brk: brk.reduce((a, b) => a + b, 0) / brk.length };
+});
+---
+<table>
+  <thead>
+    <tr><th>model</th><th>prompting moves the state (pole to pole)</th><th>pushing breaks down at</th></tr>
+  </thead>
+  <tbody>
+    {rows.map((r) => (
+      <tr>
+        <td>{r.label}</td>
+        <td>{r.lo.toFixed(1)}–{r.hi.toFixed(1)} sd (median {r.med.toFixed(1)})</td>
+        <td>about {r.brk.toFixed(0)} sd</td>
+      </tr>
+    ))}
+  </tbody>
+</table>

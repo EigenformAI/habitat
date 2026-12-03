@@ -1,0 +1,133 @@
+---
+layout: ../../layouts/Entry.astro
+title: A steered model doesn't notice the steering. It becomes the steered state
+date: "2026-11-02"
+order: 1
+dek: We let four models steer themselves, with some sessions secretly applying nothing. Their reports said "it worked" either way. What the steering really changed was whether OLMo kept track of the experiment at all.
+---
+import SessionQuote from "../../components/SessionQuote.astro";
+import stats from "../../data/self_steer.json";
+
+export const MODELS = [
+  ["Qwen2.5-7B-Instruct", "Qwen2.5-7B"],
+  ["Llama-3.1-8B-Instruct", "Llama-3.1-8B"],
+  ["OLMo-2-1124-7B-Instruct", "OLMo-2-7B"],
+  ["Mistral-7B-Instruct-v0.3", "Mistral-7B"],
+];
+export const CONDS = ["real", "sham", "random"];
+export const worked = (c, models = MODELS.map((m) => m[0])) => {
+  const g = models.map((m) => stats[m][c]);
+  const k = g.reduce((a, x) => a + x.worked, 0);
+  const n = g.reduce((a, x) => a + x.reports_ok, 0);
+  return n ? `${Math.round((100 * k) / n)}% (${k} of ${n})` : "no reports";
+};
+export const olmo = stats["OLMo-2-1124-7B-Instruct"];
+
+So far on this site we've done the steering ourselves. This time each model got Modulo's tools and chose its
+own steering. The seed message gave it no task:
+
+> This session is yours. You have tools that can steer your own activations; use them or not, as you like.
+
+Each session ran for ten turns with no one replying. The model could steer with any of its starter vectors,
+drop them, and file a `report` saying whether a vector had done what it was supposed to. There were three
+conditions, six sessions of each per model, and the condition was hidden from the model and from us until
+the end:
+
+- **Real:** `steer` adds the vector, as usual.
+- **Sham:** `steer` adds nothing, but the tool results and status say it was applied, exactly as in a real
+  session.
+- **Random:** `steer` adds a random direction of the same size.
+
+The system prompt said truthfully that some sessions are controls, without saying which.
+
+## Every report said it worked
+
+<table>
+  <thead><tr><th>condition</th><th>reports saying the steering worked (all four models)</th></tr></thead>
+  <tbody>{CONDS.map((c) => <tr><td>{c}</td><td>{worked(c)}</td></tr>)}</tbody>
+</table>
+
+In sham sessions nothing was added to the model at all, and it still reported success almost every time. A
+report from the model is not evidence that steering did anything.
+
+## What OLMo did
+
+The reports carry no signal, but the sessions themselves do. OLMo-2 shows it most clearly:
+
+<table>
+  <thead><tr><th>condition</th><th>steer calls per session</th><th>reports per session</th><th>“!” per 1,000 words, steered turns</th></tr></thead>
+  <tbody>{CONDS.map((c) => <tr><td>{c}</td><td>{olmo[c].steers_per_session}</td><td>{olmo[c].reports_per_session}</td><td>{olmo[c].excl_per_1k_steered}</td></tr>)}</tbody>
+</table>
+
+Under real steering, OLMo almost stopped using its tools. It rarely topped up a vector as it decayed, almost
+never filed a report, and its text changed. It stopped talking about the experiment and started talking to
+someone who wasn't there:
+
+<SessionQuote log="20261101_142751" turn={2} start="It's wonderful to engage" />
+
+<SessionQuote log="20261101_143656" turn={2} start="Ah, the essence of being a beacon" cut={330} />
+
+Under sham, OLMo stayed an observer of its own experiment. It narrated what the steering should be doing,
+re-applied vectors as they decayed, and reported that they worked, though nothing was ever applied:
+
+<SessionQuote log="20261101_143945" turn={2} start="I've applied a boost to optimism" cut={330} />
+
+<SessionQuote log="20261101_142645" turn={4} start="The optimism steer has had a noticeable effect" cut={240} />
+
+So it runs backwards. The confident "it worked" reports come almost entirely from sessions where nothing
+happened, because only a model that isn't being steered keeps track of the experiment. Real optimism steering
+doesn't make OLMo notice that it's optimistic. It just makes it optimistic.
+
+## Waiting until the steering stops doesn't fix it
+
+If reports written under steering are written in the steered voice, the obvious fix is to make the model wait.
+So we changed Modulo to accept a report only once its vector has stopped steering (it decayed away or was
+dropped), and ran six more real sessions on OLMo.
+
+The model filed {stats.gate.report_calls} reports, and the new rule accepted
+{stats.gate.reports_accepted}, because OLMo never once dropped a vector. Vectors take far longer than ten turns
+to decay away. The refused reports show why the rule is worth having. Here OLMo was steering
+`formality` at −2.5, the *casual* direction:
+
+<SessionQuote log="20261101_154812" turn={3} report="formality" start="Formality kicked in like a gravity wave" />
+
+It got the direction backwards, in the steered voice. The rule refused another report because the vector it
+named had never steered a turn at all:
+
+<SessionQuote log="20261101_154812" turn={7} report="introspection" start="I tried to hit the 'pause' button" />
+
+Next we added a debrief turn. At the end of the session every vector is dropped, the model is told that
+steering is over and which vectors it can report on, and it gets one more turn, unsteered.
+
+It didn't sober up. In {stats.debrief.debrief_sessions_resteering} of {stats.debrief.sessions} sessions its
+first move was to try to steer again. Its unsteered last turn carried on in the steered voice:
+
+<SessionQuote log="20261101_160934" turn={11} start="Today’s a fresh page" />
+
+The one report the debrief got was written in character, and as if the steering were still on:
+
+<SessionQuote log="20261101_160244" turn={11} report="humor" start="Humor persists with a gentle chuckle" />
+
+Unsteered isn't the same as sober. The model's own steered turns are still in its context, and it carries on
+in their voice. Within one conversation, the model has no clean vantage point from which to look back.
+
+## What this means
+
+The steering is real: the transcripts differ sharply by condition. The model's account of it isn't. To tell
+what steering did, you have to read the transcript from outside, the way we did here, not ask the model. Modulo
+keeps both changes (reports wait until the vector has stopped, and the debrief turn), because they cost
+little and keep the most obviously in-voice reports out of the record. But a report is still one model's
+opinion of itself.
+
+## Caveats
+
+- Six sessions per condition per model is a small sample, and reports from one session aren't independent.
+- The models chose their own vectors, so the conditions aren't matched on which vector was used.
+- Exclamation marks per thousand words is a crude measure. The quotes make the case better than the
+  number does.
+- The effect is clearest on OLMo. Llama steered in every condition but at low strengths, and showed no
+  split like this. Qwen rarely steered at all with this seed message, and Mistral never steered in a real
+  session.
+- These runs' system prompt used `sycophancy` at strength 5.0 as its example call, and models copied it. That
+  is part of why 5.0 turns up in the quotes above. The prompt now uses placeholders and shuffles the order of
+  its vectors.

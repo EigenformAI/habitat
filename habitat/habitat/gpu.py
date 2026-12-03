@@ -1,0 +1,171 @@
+"""The only code that touches the GPU.
+
+ModelHost keeps one copy of the base model and each agent's Afterlife adapter
+(PEFT, one named adapter per agent). Broker runs every GPU job, inference and
+training alike, on a single worker thread, so jobs never overlap: a training
+run can't be killed by an inference job grabbing VRAM, and inference waits
+while training has the card.
+
+Training needs the model out of VRAM (Qwen3-8B in bf16 is ~16 GB; Afterlife's
+eval peaks around 19 GB), so a training job unloads it, runs the Afterlife
+worker as a subprocess, and the next inference job loads it again.
+"""
+from __future__ import annotations
+
+import asyncio
+import gc
+import logging
+import re
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager, nullcontext
+from pathlib import Path
+from typing import Any, Callable, Optional
+
+log = logging.getLogger(__name__)
+
+LEAK_BYTES = 1 << 30   # more than this left after unloading means the weights are still referenced
+DTYPES = {"bf16": "bfloat16", "fp16": "float16", "fp32": "float32"}
+
+
+def hf_loader(name: str, dtype: str = "bf16", device_map: str = "cuda"):
+    """Load an HF causal LM and its tokenizer (the default ModelHost loader)."""
+    import torch
+    from transformers import AutoModelForCausalLM, AutoTokenizer
+    tokenizer = AutoTokenizer.from_pretrained(name)
+    model = AutoModelForCausalLM.from_pretrained(name, dtype=getattr(torch, DTYPES[dtype]), device_map=device_map)
+    return model.eval(), tokenizer
+
+
+def adapter_key(agent: str, run_id: str) -> str:
+    # PEFT adapter names become module attribute names: no dots or dashes.
+    return re.sub(r"[^A-Za-z0-9_]", "_", f"{agent}__{run_id}")
+
+
+class ModelHost:
+    def __init__(self, name: str, loader: Optional[Callable[[], tuple[Any, Any]]] = None):
+        self.name = name
+        self._loader = loader or (lambda: hf_loader(name))
+        self.base = None          # the HF model
+        self.model = None         # the model to generate with: base, or a PeftModel wrapping it
+        self.tokenizer = None
+        self._adapters: dict[str, str] = {}   # agent -> loaded adapter key
+        self.generation = 0       # bumped on every load, so holders of `model` know to refresh
+
+    @property
+    def loaded(self) -> bool:
+        return self.model is not None
+
+    def load(self) -> None:
+        if self.loaded:
+            return
+        log.info("loading %s", self.name)
+        self.base, self.tokenizer = self._loader()
+        self.model = self.base
+        self._adapters = {}
+        self.generation += 1
+
+    def unload(self) -> None:
+        if not self.loaded:
+            return
+        log.info("unloading %s", self.name)
+        self.base = self.model = None
+        self._adapters = {}
+        gc.collect()
+        left = self.cuda_allocated()
+        if left:
+            import torch
+            torch.cuda.empty_cache()
+            left = self.cuda_allocated()
+        if left > LEAK_BYTES:
+            log.error("%.1f GB still allocated after unloading: something kept a reference to the model", left / 1e9)
+
+    @staticmethod
+    def cuda_allocated() -> int:
+        try:
+            import torch
+        except ImportError:
+            return 0
+        return torch.cuda.memory_allocated() if torch.cuda.is_available() else 0
+
+    def _ensure_adapter(self, agent: str, run_id: str, path: Path) -> str:
+        key = adapter_key(agent, run_id)
+        if self._adapters.get(agent) == key:
+            return key
+        from peft import PeftModel
+        if self.model is self.base:
+            self.model = PeftModel.from_pretrained(self.base, str(path), adapter_name=key).eval()
+        else:
+            self.model.load_adapter(str(path), adapter_name=key)
+        old = self._adapters.get(agent)
+        self._adapters[agent] = key
+        if old is not None:
+            self.model.set_adapter(key)  # can't delete the active adapter
+            self.model.delete_adapter(old)
+        return key
+
+    @contextmanager
+    def adapter(self, agent: str, run_id: Optional[str], path: Optional[Path]):
+        """Generate as `agent`: with its adapter if it has one, else the plain base model."""
+        self.load()
+        if run_id is not None and path is not None:
+            key = self._ensure_adapter(agent, run_id, path)
+            self.model.set_adapter(key)
+            yield self.model
+        else:
+            disable = self.model.disable_adapter() if self.model is not self.base else nullcontext()
+            with disable:
+                yield self.model
+
+
+class Broker:
+    """Serialises GPU jobs onto one thread. `await broker.run(fn, ...)` from asyncio code."""
+
+    def __init__(self, host: ModelHost, on_state: Optional[Callable[[str], None]] = None):
+        self.host = host
+        self.state = "idle"
+        self._on_state = on_state
+        self._pool = ThreadPoolExecutor(max_workers=1, thread_name_prefix="gpu")
+
+    def _set_state(self, state: str) -> None:
+        self.state = state
+        if self._on_state:
+            try:
+                self._on_state(state)
+            except Exception:  # noqa: BLE001 - a status callback must never break a GPU job
+                log.exception("state callback failed")
+
+    def _wrap(self, state: str, fn: Callable, *args, **kwargs):
+        self._set_state(state)
+        try:
+            return fn(*args, **kwargs)
+        finally:
+            self._set_state("idle")
+
+    async def run(self, state: str, fn: Callable, *args, **kwargs):
+        loop = asyncio.get_running_loop()
+        return await loop.run_in_executor(self._pool, lambda: self._wrap(state, fn, *args, **kwargs))
+
+    def run_sync(self, state: str, fn: Callable, *args, **kwargs):
+        return self._pool.submit(self._wrap, state, fn, *args, **kwargs).result()
+
+    def train(self, jobs: list[tuple[str, Callable[[], Any]]]) -> list[Any]:
+        """Run training jobs (name, fn) back to back with the model unloaded. Call on the GPU thread."""
+        if not jobs:
+            return []
+        self.host.unload()
+        left = self.host.cuda_allocated()
+        if left > LEAK_BYTES:
+            # Training next to leftover weights could run out of memory mid-run; don't start it.
+            raise RuntimeError(f"{left / 1e9:.1f} GB still allocated after unloading the model; not training")
+        results = []
+        for name, job in jobs:
+            self._set_state(f"training:{name}")
+            try:
+                results.append(job())
+            except Exception as exc:  # noqa: BLE001 - one agent's failed run mustn't stop the others
+                log.exception("training for %s failed", name)
+                results.append({"ok": False, "error": f"{type(exc).__name__}: {exc}"})
+        return results
+
+    def shutdown(self) -> None:
+        self._pool.shutdown(wait=True, cancel_futures=True)

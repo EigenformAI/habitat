@@ -1,0 +1,22 @@
+---
+import Base from "../../layouts/Base.astro";
+
+const entries = Object.values(import.meta.glob("./*.mdx", { eager: true }) as Record<string, any>)
+  .map((e) => ({ ...e.frontmatter, url: e.url }))
+  .sort((a, b) => (b.date === a.date ? a.order - b.order : b.date.localeCompare(a.date)));
+---
+<Base title="Notebook">
+  <div class="prose">
+    <h1>Notebook</h1>
+    <p class="dek">Findings as we go, newest first. Each entry quotes the model outputs behind its claims.</p>
+    <div class="cards" style="grid-template-columns:1fr">
+      {entries.map((e) => (
+        <a class="card" href={e.url}>
+          <div class="date">{e.date}</div>
+          <h3>{e.title}</h3>
+          <p>{e.dek}</p>
+        </a>
+      ))}
+    </div>
+  </div>
+</Base>

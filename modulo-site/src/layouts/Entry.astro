@@ -1,0 +1,14 @@
+---
+import Base from "./Base.astro";
+
+const { frontmatter } = Astro.props;
+---
+<Base title={frontmatter.title} description={frontmatter.dek}>
+  <article class="prose">
+    {frontmatter.date && <p class="date">Notebook · {frontmatter.date}</p>}
+    <h1>{frontmatter.title}</h1>
+    {frontmatter.dek && <p class="dek">{frontmatter.dek}</p>}
+    <slot />
+    <p style="margin-top:3rem"><a href="/notebook">← All notebook entries</a></p>
+  </article>
+</Base>

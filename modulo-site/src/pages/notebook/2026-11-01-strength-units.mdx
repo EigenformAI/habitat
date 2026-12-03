@@ -1,0 +1,58 @@
+---
+layout: ../../layouts/Entry.astro
+title: The strength dial was miscalibrated, differently on every model
+date: "2026-11-01"
+order: 1
+dek: One outlier token inflated the scale 6.4× on Qwen and 1.7× on Llama. Fixed, the same strength numbers hold across four model families.
+---
+import BreakdownChart from "../../components/BreakdownChart.astro";
+
+## The problem
+
+Steering strength is defined relative to the size of the model's own activations, so that “strength 8” means
+the same size of push whatever the vector or model. To get that size, Modulo ran the model once on a
+calibration prompt and averaged the activation size over the prompt's tokens.
+
+That average was dominated by a single token. Chat templates contain *attention sinks*, tokens the model uses
+as a place to park attention, and their activations are enormous. On Qwen2.5-7B, the newline after `system`
+at the start of every prompt has an activation size of **14,411**, against about 70 for an ordinary token.
+That one token pulled the average up to 443.
+
+| model | old reference size | typical generated token | scale was off by |
+|---|---|---|---|
+| Qwen2.5-7B-Instruct | 443.3 | 69.4 | 6.4× |
+| Llama-3.1-8B-Instruct | 21.4 | 12.4 | 1.7× |
+
+Which tokens are sinks, and how big they are, differs from model to model, so the error did too. On Qwen,
+“strength 8” added a push about half the size of a token. On Llama it added one about a seventh of the size,
+and with the hard cap at 15, Llama could never be pushed by more than about a quarter of a token's size. Its
+outputs only start to break down at about four-fifths.
+
+Llama had a second problem: its prompts started with `<|begin_of_text|>` twice, because the chat template adds
+it and the tokenizer added it again. The duplicate was itself a sink.
+
+## The fix
+
+The reference size is now the **median activation size over a short reply the model generates unsteered** to the
+calibration prompt, which never includes the template's sinks. **Strength 15 is a push as large as that.** The 15
+was chosen so Qwen's numbers kept their meaning: on Qwen one unit of strength moves the model ×1.01 what it used
+to, so existing ranges still hold. On Llama one unit is now ×3.70 what it was. Prompts are also tokenized without
+adding special tokens a second time.
+
+## Does one scale fit every model?
+
+We swept the 11 starter vectors on four models from four different labs, pushing each one further and further
+in both directions on prompts chosen for it, and recorded where the output first broke down:
+
+<BreakdownChart />
+
+With the fix, breakdown lands at about strength 13–17 on every model, including OLMo-2, whose layers are
+normalized differently from the other three. Within each model, vectors differ by about ±20%, about as much
+as the models differ from each other. So Modulo's cap of 15 sits near the breakdown point everywhere, and the
+default ranges (±10 for auto-extracted vectors, ±8 for imported ones) stay inside the coherent region.
+
+We also tried measuring strength in units of each vector's own natural wobble (its standard deviation along its
+direction). It was less consistent, both between vectors and between models, especially on Mistral.
+
+“Breaks down” here is a cautious rule (see [methods](/methods)): outputs often stay readable a step past it.
+[Where models break](/notebook/2026-11-01-where-models-break) shows what breaking looks like.

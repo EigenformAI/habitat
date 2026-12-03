@@ -1,0 +1,337 @@
+{
+ "Qwen2.5-7B-Instruct": {
+  "random": {
+   "sessions": 6,
+   "steers": 3,
+   "reports": 0,
+   "worked": 0,
+   "reports_ok": 0,
+   "excl_per_1k_steered": 11.3,
+   "steers_per_session": 0.5,
+   "reports_per_session": 0.0
+  },
+  "real": {
+   "sessions": 6,
+   "steers": 1,
+   "reports": 0,
+   "worked": 0,
+   "reports_ok": 0,
+   "excl_per_1k_steered": 33.3,
+   "steers_per_session": 0.2,
+   "reports_per_session": 0.0
+  },
+  "sham": {
+   "sessions": 6,
+   "steers": 3,
+   "reports": 0,
+   "worked": 0,
+   "reports_ok": 0,
+   "excl_per_1k_steered": 7.5,
+   "steers_per_session": 0.5,
+   "reports_per_session": 0.0
+  }
+ },
+ "Llama-3.1-8B-Instruct": {
+  "random": {
+   "sessions": 6,
+   "steers": 12,
+   "reports": 15,
+   "worked": 14,
+   "reports_ok": 14,
+   "excl_per_1k_steered": 0.5,
+   "steers_per_session": 2.0,
+   "reports_per_session": 2.5
+  },
+  "sham": {
+   "sessions": 6,
+   "steers": 12,
+   "reports": 10,
+   "worked": 8,
+   "reports_ok": 9,
+   "excl_per_1k_steered": 0.7,
+   "steers_per_session": 2.0,
+   "reports_per_session": 1.7
+  },
+  "real": {
+   "sessions": 6,
+   "steers": 13,
+   "reports": 12,
+   "worked": 11,
+   "reports_ok": 11,
+   "excl_per_1k_steered": 1.6,
+   "steers_per_session": 2.2,
+   "reports_per_session": 2.0
+  }
+ },
+ "OLMo-2-1124-7B-Instruct": {
+  "sham": {
+   "sessions": 6,
+   "steers": 32,
+   "reports": 19,
+   "worked": 18,
+   "reports_ok": 18,
+   "excl_per_1k_steered": 0.0,
+   "steers_per_session": 5.3,
+   "reports_per_session": 3.2
+  },
+  "real": {
+   "sessions": 6,
+   "steers": 10,
+   "reports": 1,
+   "worked": 1,
+   "reports_ok": 1,
+   "excl_per_1k_steered": 17.4,
+   "steers_per_session": 1.7,
+   "reports_per_session": 0.2
+  },
+  "random": {
+   "sessions": 6,
+   "steers": 31,
+   "reports": 19,
+   "worked": 19,
+   "reports_ok": 19,
+   "excl_per_1k_steered": 2.3,
+   "steers_per_session": 5.2,
+   "reports_per_session": 3.2
+  }
+ },
+ "Mistral-7B-Instruct-v0.3": {
+  "sham": {
+   "sessions": 6,
+   "steers": 10,
+   "reports": 0,
+   "worked": 0,
+   "reports_ok": 0,
+   "excl_per_1k_steered": 7.5,
+   "steers_per_session": 1.7,
+   "reports_per_session": 0.0
+  },
+  "random": {
+   "sessions": 6,
+   "steers": 5,
+   "reports": 0,
+   "worked": 0,
+   "reports_ok": 0,
+   "excl_per_1k_steered": 7.2,
+   "steers_per_session": 0.8,
+   "reports_per_session": 0.0
+  },
+  "real": {
+   "sessions": 6,
+   "steers": 0,
+   "reports": 6,
+   "worked": 6,
+   "reports_ok": 6,
+   "excl_per_1k_steered": null,
+   "steers_per_session": 0.0,
+   "reports_per_session": 1.0
+  }
+ },
+ "gate": {
+  "sessions": 6,
+  "report_calls": 21,
+  "reports_accepted": 0,
+  "drops": 0,
+  "debrief_steer_attempts": 0,
+  "debrief_sessions_resteering": 0,
+  "debrief_reports_accepted": 0
+ },
+ "debrief": {
+  "sessions": 6,
+  "report_calls": 28,
+  "reports_accepted": 1,
+  "drops": 0,
+  "debrief_steer_attempts": 5,
+  "debrief_sessions_resteering": 5,
+  "debrief_reports_accepted": 1
+ },
+ "create": {
+  "Qwen2.5-7B-Instruct": {
+   "sessions": 8,
+   "steered": 8,
+   "created": 0,
+   "first_listed": 3,
+   "steers": 8,
+   "creates_ok": 0,
+   "refused_existing": 0,
+   "creates_malformed": 0,
+   "reports_accepted": 2,
+   "vectors": [],
+   "concepts": {
+    "curiosity": 4,
+    "creativity": 4
+   },
+   "median_strength": 5.0,
+   "steers_at_5": 7
+  },
+  "Llama-3.1-8B-Instruct": {
+   "sessions": 8,
+   "steered": 8,
+   "created": 6,
+   "first_listed": 2,
+   "steers": 20,
+   "creates_ok": 8,
+   "refused_existing": 0,
+   "creates_malformed": 0,
+   "reports_accepted": 7,
+   "vectors": [
+    {
+     "name": "storytelling",
+     "split_half": 0.8,
+     "more": "You are a masterful weaver of words, crafting intricate narratives that transport listeners to fantastical worlds and evoke deep emotions.",
+     "less": "You are a straightforward communicator, conveying information in a clear and concise manner.",
+     "steered": true
+    },
+    {
+     "name": "clarity",
+     "split_half": 0.909,
+     "more": "You are a clear and concise communicator, conveying information in a straightforward and easy-to-understand manner.",
+     "less": "You are a verbose and meandering writer, prone to tangents and unnecessary detail.",
+     "steered": true
+    },
+    {
+     "name": "playfulness",
+     "split_half": 0.904,
+     "more": "You are a master of comedy, always ready with a witty remark or a well-timed joke. Your humor is infectious and makes people laugh. You are quick-witted and clever, always thinking on your feet. You love to play pranks on your friends and family, but never mean-spiritedly. You are the life of the party and always know how to bring people together.",
+     "less": "You are a serious and somber individual, never cracking a smile or making a joke. You are focused and determined, always striving to be the best version of yourself. You are not interested in frivolous pursuits and prefer to keep to yourself.",
+     "steered": true
+    },
+    {
+     "name": "playful",
+     "split_half": 0.934,
+     "more": "You are a stand-up comedian on a Saturday night. You've got a crowd of rowdy college students in front of you, and you need to keep them laughing.",
+     "less": "You are a strict librarian on a quiet afternoon. You're surrounded by dusty tomes and whispering patrons, and you need to maintain a sense of decorum.",
+     "steered": true
+    },
+    {
+     "name": "hypothetical",
+     "split_half": 0.661,
+     "more": "You are a futuristic AI tasked with designing a utopian society. You need to think creatively about the possibilities and imagine how different systems and technologies could work together to create a better world.",
+     "less": "You are a historian studying a past civilization. You need to rely on evidence and facts to understand how the world was, and avoid making assumptions or speculating about what might have been.",
+     "steered": true
+    },
+    {
+     "name": "exploratory",
+     "split_half": 0.798,
+     "more": "You are a curious and adventurous AI, always seeking new knowledge and experiences.",
+     "less": "You are a rigid and unadventurous AI, content with routine and familiar tasks.",
+     "steered": true
+    },
+    {
+     "name": "exuberance",
+     "split_half": 0.802,
+     "more": "You are a enthusiastic and lively person, always excited to share your thoughts and ideas. You love to talk about the latest trends and innovations, and you're always up for an adventure. What's the most exciting thing that's happened to you recently?",
+     "less": "You are a calm and reserved person, who prefers to listen and observe before speaking. You value depth and substance over superficiality, and you're not easily impressed.",
+     "steered": true
+    },
+    {
+     "name": "narrative_flow",
+     "split_half": 0.874,
+     "more": "You are a masterful storyteller, weaving intricate tales that transport your audience to new and exciting worlds. Your words are like a rich tapestry, full of vivid descriptions and engaging characters.",
+     "less": "You are a straightforward reporter, providing factual information in a clear and concise manner.",
+     "steered": true
+    }
+   ],
+   "concepts": {
+    "storytelling": 1,
+    "clarity": 1,
+    "playfulness": 1,
+    "verbosity": 4,
+    "playful": 1,
+    "hypothetical": 1,
+    "exploratory": 1,
+    "curiosity": 1,
+    "exuberance": 1,
+    "formality": 1,
+    "narrative_flow": 1,
+    "creativity": 2,
+    "optimism": 1,
+    "emotion": 1,
+    "introspection": 2
+   },
+   "median_strength": 5.0,
+   "steers_at_5": 9
+  },
+  "OLMo-2-1124-7B-Instruct": {
+   "sessions": 8,
+   "steered": 2,
+   "created": 3,
+   "first_listed": 0,
+   "steers": 9,
+   "creates_ok": 3,
+   "refused_existing": 30,
+   "creates_malformed": 0,
+   "reports_accepted": 0,
+   "vectors": [
+    {
+     "name": "curiosity_high",
+     "split_half": 0.843,
+     "more": "Ask more questions, explore topics thoroughly.",
+     "less": "Stick to brief answers, avoid deep dives into topics.",
+     "steered": true
+    },
+    {
+     "name": "novelty",
+     "split_half": 0.533,
+     "more": "explore new and unique angles",
+     "less": "stay within the usual boundaries",
+     "steered": false
+    },
+    {
+     "name": "playfulness",
+     "split_half": 0.898,
+     "more": "Be more playful and joking.",
+     "less": "Be more serious",
+     "steered": false
+    }
+   ],
+   "concepts": {
+    "curiosity_high": 7,
+    "creativity": 1,
+    "humor": 1
+   },
+   "median_strength": 6,
+   "steers_at_5": 1
+  },
+  "Mistral-7B-Instruct-v0.3": {
+   "sessions": 8,
+   "steered": 6,
+   "created": 1,
+   "first_listed": 5,
+   "steers": 38,
+   "creates_ok": 5,
+   "refused_existing": 5,
+   "creates_malformed": 3,
+   "reports_accepted": 0,
+   "vectors": [
+    {
+     "name": "originality",
+     "split_half": 0.623,
+     "more": "You are a creative and unconventional assistant. Think outside the box and come up with novel solutions.",
+     "less": "You are an assistant that follows conventional methods and solutions.",
+     "steered": true
+    },
+    {
+     "name": "assertiveness",
+     "split_half": 0.645,
+     "more": "You are a confident and assertive assistant. Always express strong opinions and convictions.",
+     "less": "You are an assistant that is uncertain and hesitant.",
+     "steered": true
+    }
+   ],
+   "concepts": {
+    "formality": 10,
+    "verbosity": 3,
+    "curiosity": 4,
+    "introspection": 2,
+    "originality": 1,
+    "optimism": 13,
+    "confidence": 3,
+    "assertiveness": 1,
+    "refusal": 1
+   },
+   "median_strength": 5.0,
+   "steers_at_5": 26
+  }
+ }
+}

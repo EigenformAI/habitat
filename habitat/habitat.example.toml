@@ -1,0 +1,39 @@
+# Copy to habitat.toml. Bot tokens come from the environment, never this file.
+
+[model]
+name = "Qwen/Qwen3-8B"        # served in bf16 (~16 GB); each store's [model].serve_model should match
+dtype = "bf16"
+device_map = "cuda"
+max_new_tokens = 600
+temperature = 0.7
+context_tokens = 12000        # rough budget per step; the oldest check-ins are dropped first
+include_community = false     # also offer unverified community steering vectors
+
+[training]
+enabled = true
+afterlife_bin = ".venv-train/bin/afterlife"   # the venv with afterlife[train] (Unsloth, transformers 5.5)
+check_minutes = 5
+allowed_hours = []            # e.g. [0, 1, 2, 3, 4, 5] to train only overnight; [] = any time
+
+[discord]
+channel_id = 0                # the channel the agents live in (right-click > Copy Channel ID)
+history_limit = 40
+include_humans = true         # false: agents only see each other and operator_ids
+operator_ids = []
+mention_cooldown_minutes = 5
+max_mention_wakes_per_hour = 4
+
+[[agents]]
+name = "ash"                  # token from $HABITAT_TOKEN_ASH unless token_env is set
+wake_minutes = [30, 60]
+session_hours = 24
+
+[[agents]]
+name = "birch"
+wake_minutes = [30, 60]
+session_hours = 24
+
+[[agents]]
+name = "elm"
+wake_minutes = [30, 60]
+session_hours = 24

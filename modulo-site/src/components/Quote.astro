@@ -1,0 +1,36 @@
+---
+// One verbatim model output, looked up from the sweep data.
+// Use a named quote (<Quote id="who-minus" />) or a direct reference
+// (<Quote model="qwen" vector="humor" prompt="Introduce" cond="push +8sd" />).
+import { conditionLabel, cutText, namedQuote, resolve } from "../lib/data";
+
+interface Props {
+  id?: string;
+  model?: string;
+  vector?: string;
+  prompt?: string;
+  cond?: string;
+  strength?: number;
+  cut?: number;
+  showPrompt?: boolean;
+  showModel?: boolean;
+  showSystem?: boolean;
+}
+const { id, cut, showPrompt = true, showModel = true, showSystem = true, ...ref } = Astro.props;
+const q = id ? namedQuote(id) : { ...resolve(ref as any), cut: undefined };
+const text = cutText(q.text, cut ?? q.cut);
+const dir = q.kind === "push" && q.strength ? (q.strength > 0 ? "plus" : "minus") : "";
+const cls = ["quote", dir, q.kind === "prompt" ? "prompted" : ""].filter(Boolean).join(" ");
+---
+<figure class={cls}>
+  <blockquote>{text}</blockquote>
+  <figcaption>
+    <span class="strength">{conditionLabel(q)}</span>
+    {showModel && <span>{q.modelLabel}</span>}
+    <span><code>{q.vector}</code></span>
+    {showPrompt && <span>“{q.prompt}”</span>}
+    {q.nll !== null && <span title="Mean negative log-likelihood of this text under the unsteered model: how unusual it is for the model">NLL {q.nll.toFixed(2)}</span>}
+    {q.loop && <span class="badge" title="Flagged by the repetition check">⟳ repetition loop</span>}
+  </figcaption>
+  {showSystem && q.system && <div class="system-prompt">System prompt: “{q.system}”</div>}
+</figure>

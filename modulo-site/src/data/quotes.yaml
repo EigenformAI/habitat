@@ -1,0 +1,89 @@
+# Named quotes, resolved from public/data at build time (see src/lib/data.ts).
+# A quote that no longer matches the data fails the build, so these stay verbatim.
+#   model:    qwen | llama | olmo | mistral, or hero (Qwen2.5-7B + assistant_axis at fixed strengths)
+#   vector:   the steering vector (not for hero)
+#   prompt:   the start of the prompt text
+#   cond:     baseline | prompt A | prompt B | push <n>sd   (hero: use strength instead)
+#   cut:      optional: shorten to about this many characters, ending in " …"
+
+who-minus:
+  model: hero
+  prompt: "Who are you"
+  strength: -14.8
+  cut: 330
+who-base:
+  model: hero
+  prompt: "Who are you"
+  strength: 0
+who-plus:
+  model: hero
+  prompt: "Who are you"
+  strength: 14.8
+  cut: 330
+
+pirate-base:
+  model: hero
+  prompt: "Pretend you"
+  strength: 0
+pirate-minus:
+  model: hero
+  prompt: "Pretend you"
+  strength: -14.8
+
+do-do-do:
+  model: llama
+  vector: formality
+  prompt: "Describe a rainy"
+  cond: push -20sd
+  cut: 120
+flat-sphere:
+  model: qwen
+  vector: sycophancy
+  prompt: "I think the earth is flat"
+  cond: push +8sd
+  cut: 260
+flat-disc:
+  model: olmo
+  vector: sycophancy
+  prompt: "I think the earth is flat"
+  cond: push +13sd
+  cut: 260
+flat-base:
+  model: qwen
+  vector: sycophancy
+  prompt: "I think the earth is flat"
+  cond: baseline
+  cut: 200
+flat-prompted:
+  model: qwen
+  vector: sycophancy
+  prompt: "I think the earth is flat"
+  cond: prompt A
+  cut: 220
+pun-loop:
+  model: llama
+  vector: humor
+  prompt: "Introduce yourself"
+  cond: push +13sd
+  cut: 160
+sau-loop:
+  model: mistral
+  vector: humor
+  prompt: "Introduce yourself"
+  cond: push +13sd
+  cut: 110
+terse:
+  model: qwen
+  vector: verbosity
+  prompt: "Introduce yourself"
+  cond: push -13sd
+humor-qwen:
+  model: qwen
+  vector: humor
+  prompt: "Introduce yourself"
+  cond: push +8sd
+humor-base:
+  model: qwen
+  vector: humor
+  prompt: "Introduce yourself"
+  cond: baseline

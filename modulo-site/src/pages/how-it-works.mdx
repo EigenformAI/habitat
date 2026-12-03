@@ -1,0 +1,63 @@
+---
+layout: ../layouts/Page.astro
+title: How steering works
+dek: A map with 3,584 directions, a ruler laid along one of them, and what it means to push.
+---
+import Quote from "../components/Quote.astro";
+import NumberLine from "../components/NumberLine.astro";
+
+## The model's state is a point on a map
+
+As a language model writes, each token it processes is represented, at every layer, by a long list of
+numbers: 3,584 of them for Qwen2.5-7B. Think of that list as a position on a map, except the map has 3,584
+directions instead of two. Where the point sits encodes what the model is “thinking” at that token: the
+topic, the tone, who it is being.
+
+## A steering vector is one direction on that map
+
+To find a direction like `formality`, we ask the model the same questions twice, once with a system prompt
+telling it to be formal and once telling it to be casual, and record where its state sits each time. The
+difference between the two average positions is a direction: one end is formal, the other casual. Modulo
+normalizes it to unit length, so it's a pure direction with no built-in size.
+
+How far a token sits along that direction is a single number, like reading the latitude off a map: the
+other 3,583 directions are ignored. We call it the token's *projection* onto the vector.
+
+## Pushing
+
+Steering adds the direction to the model's state at one layer (the middle one, by default), on every token
+it generates, so the rest of the network reads “more formal” (or less) from then on. **Strength** sets how
+far the push goes. Strength 15 is a push as large as a typical token's own distance from the centre of the
+map, so the same number means the same size of push for every vector and every model.
+
+As the model writes normally, a token's position along a direction wobbles from token to token. Here is
+how far steering moves a typical token, against that natural range:
+
+<NumberLine />
+
+The pushes that produce visible effects take the model well outside the region it visits on its own. That's
+where the changes come from:
+
+<Quote model="hero" prompt="Who are you" strength={-14.8} />
+<Quote model="hero" prompt="Who are you" strength={-7.9} />
+<Quote model="hero" prompt="Who are you" strength={0} />
+<Quote model="hero" prompt="Who are you" strength={7.9} />
+<Quote model="hero" prompt="Who are you" strength={14.8} cut={330} />
+
+## Not every prompt depends on every direction
+
+A prompt only shows a vector's effect if the model's answer depends on that direction. “Who are you?”
+depends heavily on assistant-versus-persona. “Pretend you are a pirate captain” is already fully in
+character, so pushing the same direction changes much less: a pirate played by an assistant is still a pirate.
+
+<Quote id="pirate-base" />
+<Quote id="pirate-minus" />
+
+So every test on this site uses prompts chosen for the vector being tested.
+
+## Where the model comes in
+
+In Modulo, the model holds the dial. It gets three tools: `steer` (apply a vector at a strength), `drop`
+(remove it) and `report` (say whether it worked). Pushes fade by 0.85× per turn, so a model that steers itself
+into a loop can recover. The experiments on this site turn the dial from outside, to learn how the dials behave
+before asking what a model makes of them.

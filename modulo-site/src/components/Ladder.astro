@@ -1,0 +1,21 @@
+---
+// The same prompt at several conditions, in order: one vector's effect as strength grows.
+import Quote from "./Quote.astro";
+
+interface Props {
+  model: string;
+  vector: string;
+  prompt: string;
+  conds: string[];
+  cut?: number;
+  showModel?: boolean;
+}
+const { model, vector, prompt, conds, cut, showModel = false } = Astro.props;
+---
+<div class="ladder">
+  <div class="ladder-prompt">Prompt: “{prompt}”</div>
+  {conds.map((cond) => (
+    <Quote model={model} vector={vector} prompt={prompt} cond={cond} cut={cut} showPrompt={false}
+           showModel={showModel} />
+  ))}
+</div>

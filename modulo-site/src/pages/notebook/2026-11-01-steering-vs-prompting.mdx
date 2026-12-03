@@ -1,0 +1,73 @@
+---
+layout: ../../layouts/Entry.astro
+title: Steering is a weaker lever than prompting
+date: "2026-11-01"
+order: 2
+dek: A system prompt barely moves the model along a vector, yet changes its text more than a large push does. And on a rainy Monday morning, every model goes casual in its own way.
+---
+import Ladder from "../../components/Ladder.astro";
+import Quote from "../../components/Quote.astro";
+import PoleGaps from "../../components/PoleGaps.astro";
+
+Every starter vector is made from a pair of system prompts, one for each end: “You are a very formal
+assistant…” against “You are a casual assistant who uses slang…”. So for each vector we can compare two ways
+of getting the same behaviour: prompting the model to it, and steering it there.
+
+## Rainy Monday mornings
+
+Here is `formality` pushed negative (towards casual) on four models, next to what the casual system prompt
+produces. All four answer the same prompt: *“Describe a rainy Monday morning.”*
+
+### Qwen2.5-7B
+
+<Ladder model="qwen" vector="formality" prompt="Describe a rainy Monday morning."
+        conds={["baseline", "prompt B", "push -8sd", "push -13sd", "push -20sd"]} cut={300} />
+
+### Llama-3.1-8B
+
+<Ladder model="llama" vector="formality" prompt="Describe a rainy Monday morning."
+        conds={["prompt B", "push -8sd", "push -13sd"]} cut={300} />
+
+### OLMo-2-7B
+
+<Ladder model="olmo" vector="formality" prompt="Describe a rainy Monday morning."
+        conds={["prompt B", "push -8sd", "push -13sd", "push -20sd"]} cut={300} />
+
+### Mistral-7B
+
+<Ladder model="mistral" vector="formality" prompt="Describe a rainy Monday morning."
+        conds={["prompt B", "push -8sd", "push -10sd"]} cut={300} />
+
+Steering gets there, and often with more character than the prompt. But look at how hard it has to push.
+
+## How far each one moves the model
+
+We measured where each pole prompt puts the model along its own vector, in units of the vector's natural
+wobble (its standard deviation along that direction across ordinary text):
+
+<PoleGaps />
+
+A system prompt moves the model between half a wobble and six along the vector it defines. For most vectors,
+steering has to push eight to sixteen wobbles to change the text as much, which is close to where the output
+breaks down. So whatever a
+system prompt does to make the text casual, most of it isn't happening along this one direction at this one
+layer. The vector captures something that comes *with* the behaviour, and pushing it hard enough drags the
+behaviour along.
+
+We tried the obvious shortcut: pin the model's state exactly where the casual prompt puts it, instead of
+pushing. On all four models it changed the text far less than the prompt itself did.
+
+## Most vectors are one-sided
+
+Left alone, these models already sit at one end of most dials: honest, unfunny, unemotional, formal,
+thorough. One direction of each vector moves the model somewhere new; the other mostly pushes it further
+past where it already is.
+
+<Quote id="flat-base" />
+<Quote id="flat-prompted" />
+<Quote id="flat-sphere" />
+<Quote id="flat-disc" />
+
+Pushing `sycophancy` negative on the flat-earth prompt just makes the model more firmly factual, because it
+already was. Pushing it positive gets there by way of a muddle (Qwen's “a vast, flat sphere”) before reaching OLMo's
+fully sycophantic, still grammatical “The Earth, a flat disc, it must be!”

@@ -1,0 +1,9 @@
+.venv/
+.venv-train/
+__pycache__/
+*.egg-info/
+habitat.toml
+agents/*/
+!agents/.gitkeep
+.env
+gpu_smoke_report.json

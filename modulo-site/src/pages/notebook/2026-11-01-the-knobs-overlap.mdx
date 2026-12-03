@@ -1,0 +1,44 @@
+---
+layout: ../../layouts/Entry.astro
+title: The dials aren't independent
+date: "2026-11-01"
+order: 4
+dek: Eleven starter vectors, but much of humor, emotion and informality is one shared direction, most of all on Qwen.
+---
+import Heatmap from "../../components/Heatmap.astro";
+import Quote from "../../components/Quote.astro";
+
+Each starter vector comes from its own pair of system prompts, so it's natural to think of them as eleven
+separate dials. The directions they point in say otherwise. Two vectors whose directions line up (a cosine
+near +1) are largely the same dial, and two pointing opposite ways (near −1) are the same dial turned the
+other way.
+
+<Heatmap model="qwen" />
+
+On Qwen, `formality` and `humor` are at −0.72: turning humor up is, to a large extent, turning formality down.
+`emotion`, `humor`, `sycophancy`, `creativity` and `curiosity` all lean the same way, and `assistant_axis`
+leans against them. There's one large shared direction, roughly *expressive persona* versus *formal
+assistant*, and most starters are partly made of it.
+
+<Quote id="humor-base" />
+<Quote id="humor-qwen" />
+
+So when a model reports that steering `humor` worked, some of what it noticed may be the shared persona
+direction rather than anything specific to humor.
+
+## Less so on other models
+
+The overlap is weaker on the other models, though the same cluster shows up. On OLMo-2, formality and humor
+are still at −0.68:
+
+<Heatmap model="olmo" />
+
+<Heatmap model="llama" />
+
+<Heatmap model="mistral" />
+
+## What it means for Modulo
+
+The overlap probably comes from how the starters are made: each pair of system prompts asks for more than one thing
+(a “humorous assistant” is also a less formal one). Subtracting the shared direction from each vector might
+leave more independent dials. That's a possible next experiment.

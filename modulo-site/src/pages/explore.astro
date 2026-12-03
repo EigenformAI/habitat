@@ -1,0 +1,211 @@
+---
+import Base from "../layouts/Base.astro";
+---
+<Base title="Explore outputs" description="Every output from the steering sweeps, at every strength, on four models.">
+  <div class="wide explore">
+    <div class="prose" style="margin:0;max-width:44rem">
+      <h1>Explore outputs</h1>
+      <p class="dek">
+        Every output from the sweeps: pick a model, a vector and a prompt, then drag the strength. The two
+        prompted versions show what the vector's own system prompts produce, for comparison.
+      </p>
+    </div>
+
+    <div class="controls">
+      <label>Model
+        <select id="model">
+          <option value="qwen">Qwen2.5-7B</option>
+          <option value="llama">Llama-3.1-8B</option>
+          <option value="olmo">OLMo-2-7B</option>
+          <option value="mistral">Mistral-7B</option>
+        </select>
+      </label>
+      <label>Vector <select id="vector"></select></label>
+      <label class="grow">Prompt <select id="prompt"></select></label>
+    </div>
+    <p id="sign" class="sign"></p>
+
+    <div class="slider">
+      <label for="step">Strength <output id="step-label"></output></label>
+      <input type="range" id="step" min="0" max="0" value="0" />
+      <div class="slider-ends"><span>← negative</span><span>unsteered</span><span>positive →</span></div>
+    </div>
+
+    <div class="explore-grid">
+      <figure class="quote" id="current">
+        <blockquote></blockquote>
+        <figcaption></figcaption>
+      </figure>
+      <div class="poles">
+        <figure class="quote prompted" id="pole-a"><blockquote></blockquote><figcaption></figcaption><div class="system-prompt"></div></figure>
+        <figure class="quote prompted" id="pole-b"><blockquote></blockquote><figcaption></figcaption><div class="system-prompt"></div></figure>
+      </div>
+    </div>
+
+    <h2 style="font-size:1.15rem;margin-top:2rem">Every strength for this prompt</h2>
+    <ol id="all" class="all-steps"></ol>
+    <p class="note">
+      Strength is in Modulo units: 15 is a push as large as a typical token's activations. NLL is how unusual the
+      text is for the unsteered model; ⟳ marks repetition loops. Outputs stop at 80 tokens. See <a href="/methods">methods</a>.
+    </p>
+  </div>
+</Base>
+
+<style is:global>
+  .explore .controls { display: flex; flex-wrap: wrap; gap: 0.75rem 1rem; margin: 1.5rem 0 0.25rem; }
+  .explore .controls label { display: flex; flex-direction: column; font-size: 0.85rem; color: var(--ink-2); gap: 0.25rem; }
+  .explore .controls label.grow { flex: 1 1 18rem; }
+  .explore .controls select { font: inherit; font-size: 0.95rem; padding: 0.35rem 0.5rem; border-radius: 6px;
+    border: 1px solid var(--border); background: var(--surface); color: var(--ink); max-width: 100%; }
+  .explore .sign { color: var(--ink-2); font-size: 0.9rem; margin: 0.5rem 0 1rem; }
+  .explore .slider { margin: 1rem 0; }
+  .explore .slider label { font-weight: 600; display: block; margin-bottom: 0.25rem; }
+  .explore .slider output { font-variant-numeric: tabular-nums; margin-left: 0.4rem; }
+  .explore .slider input { width: 100%; accent-color: var(--plus); }
+  .explore .slider-ends { display: flex; justify-content: space-between; font-size: 0.8rem; color: var(--muted); }
+  .explore .explore-grid { display: grid; grid-template-columns: minmax(0, 3fr) minmax(0, 2fr); gap: 1rem; align-items: start; }
+  .explore .explore-grid .quote { margin: 0; }
+  .explore .explore-grid #current blockquote { font-size: 1.1rem; min-height: 6rem; }
+  .explore .poles { display: grid; gap: 0.75rem; }
+  .explore .poles blockquote { font-size: 0.92rem !important; }
+  @media (max-width: 760px) { .explore .explore-grid { grid-template-columns: 1fr; } }
+  .explore .all-steps { list-style: none; padding: 0; margin: 0.5rem 0; display: grid; gap: 0.35rem; }
+  .explore .all-steps button { all: unset; cursor: pointer; display: grid; grid-template-columns: 5.5rem 1fr; gap: 0.75rem;
+    padding: 0.4rem 0.6rem; border-radius: 6px; font-size: 0.9rem; color: var(--ink-2); width: 100%; box-sizing: border-box; }
+  .explore .all-steps button:hover, .all-steps button:focus-visible { background: var(--surface); outline: 1px solid var(--border); }
+  .explore .all-steps button[aria-current="true"] { background: var(--surface); color: var(--ink); outline: 1px solid var(--axis); }
+  .explore .all-steps .s { font-weight: 600; font-variant-numeric: tabular-nums; color: var(--ink); }
+  .explore .all-steps .t { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .explore .note { color: var(--muted); font-size: 0.85rem; margin-top: 1rem; }
+</style>
+
+<script>
+  type Sample = { t: string; nll: number | null; loop: boolean };
+  type Cond = { kind: string; sd?: number; strength?: number };
+  type Vector = { sign_convention: string; pole_a: string; pole_b: string; prompts: string[];
+                  conds: Record<string, Cond>; samples: Record<string, Sample>[] };
+  type Model = { label: string; vectors: Record<string, Vector> };
+
+  const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
+  const modelSel = $<HTMLSelectElement>("model");
+  const vectorSel = $<HTMLSelectElement>("vector");
+  const promptSel = $<HTMLSelectElement>("prompt");
+  const slider = $<HTMLInputElement>("step");
+  const cache: Record<string, Model> = {};
+  let steps: { cond: string; strength: number }[] = [];
+
+  const fmt = (s: number) => (s === 0 ? "0 (unsteered)" : (s > 0 ? "+" : "−") + Math.abs(s).toFixed(1));
+
+  async function load(slug: string): Promise<Model> {
+    cache[slug] ??= await (await fetch(`/data/${slug}.json`)).json();
+    return cache[slug];
+  }
+
+  function fill(sel: HTMLSelectElement, values: [string, string][], keep?: string) {
+    sel.replaceChildren(...values.map(([v, label]) => new Option(label, v)));
+    if (keep && values.some(([v]) => v === keep)) sel.value = keep;
+  }
+
+  function caption(el: HTMLElement, parts: (string | null)[], loop: boolean) {
+    el.replaceChildren();
+    for (const p of parts) {
+      if (!p) continue;
+      const span = document.createElement("span");
+      span.textContent = p;
+      el.append(span);
+    }
+    if (loop) {
+      const b = document.createElement("span");
+      b.className = "badge";
+      b.textContent = "⟳ repetition loop";
+      el.append(b);
+    }
+  }
+
+  function showQuote(fig: HTMLElement, s: Sample | undefined, parts: (string | null)[], cls?: string) {
+    fig.querySelector("blockquote")!.textContent = s ? s.t : "(no output)";
+    caption(fig.querySelector("figcaption")!, [...parts, s?.nll != null ? `NLL ${s.nll.toFixed(2)}` : null], !!s?.loop);
+    if (cls !== undefined) fig.className = `quote ${cls}`;
+  }
+
+  function current() {
+    const m = cache[modelSel.value];
+    const v = m.vectors[vectorSel.value];
+    return { m, v, i: Number(promptSel.value) };
+  }
+
+  function render() {
+    const { m, v, i } = current();
+    const step = steps[Number(slider.value)];
+    $("step-label").textContent = fmt(step.strength);
+    showQuote($("current"), v.samples[i][step.cond], [step.strength ? `strength ${fmt(step.strength)}` : "unsteered", m.label, vectorSel.value],
+              step.strength > 0 ? "plus" : step.strength < 0 ? "minus" : "");
+    for (const [id, cond, label, sys] of [["pole-a", "prompt A", "prompted: + pole", v.pole_a],
+                                          ["pole-b", "prompt B", "prompted: − pole", v.pole_b]] as const) {
+      showQuote($(id), v.samples[i][cond], [label]);
+      $(id).querySelector(".system-prompt")!.textContent = `System prompt: “${sys}”`;
+    }
+    document.querySelectorAll<HTMLButtonElement>("#all button").forEach((b, k) =>
+      b.setAttribute("aria-current", String(k === Number(slider.value))));
+    history.replaceState(null, "", `#${new URLSearchParams({ model: modelSel.value, vector: vectorSel.value,
+      prompt: promptSel.value, s: String(step.strength) })}`);
+  }
+
+  function buildSteps() {
+    const { v, i } = current();
+    steps = Object.entries(v.conds)
+      .filter(([, c]) => c.kind === "push" || c.kind === "baseline")
+      .map(([cond, c]) => ({ cond, strength: c.kind === "push" ? c.strength! : 0 }))
+      .sort((a, b) => a.strength - b.strength);
+    slider.max = String(steps.length - 1);
+    const list = $("all");
+    list.replaceChildren(...steps.map((st, k) => {
+      const li = document.createElement("li");
+      const b = document.createElement("button");
+      const s = document.createElement("span"); s.className = "s"; s.textContent = fmt(st.strength).replace(" (unsteered)", "");
+      const t = document.createElement("span"); t.className = "t";
+      const sample = v.samples[i][st.cond];
+      t.textContent = (sample?.loop ? "⟳ " : "") + (sample?.t ?? "");
+      b.append(s, t);
+      b.addEventListener("click", () => { slider.value = String(k); render(); });
+      li.append(b);
+      return li;
+    }));
+  }
+
+  function nearestStep(strength: number) {
+    let best = 0;
+    steps.forEach((st, k) => { if (Math.abs(st.strength - strength) < Math.abs(steps[best].strength - strength)) best = k; });
+    return best;
+  }
+
+  async function onModel(keep: { vector?: string; prompt?: string; s?: number } = {}) {
+    const m = await load(modelSel.value);
+    fill(vectorSel, Object.keys(m.vectors).map((n) => [n, n]), keep.vector ?? vectorSel.value);
+    onVector(keep);
+  }
+
+  function onVector(keep: { prompt?: string; s?: number } = {}) {
+    const { v } = current();
+    $("sign").textContent = `Sign convention: ${v.sign_convention}`;
+    fill(promptSel, v.prompts.map((p, k) => [String(k), p]), keep.prompt ?? promptSel.value);
+    onPrompt(keep.s);
+  }
+
+  function onPrompt(s?: number) {
+    const prev = steps[Number(slider.value)]?.strength ?? 0;
+    buildSteps();
+    slider.value = String(nearestStep(s ?? prev));
+    render();
+  }
+
+  modelSel.addEventListener("change", () => onModel());
+  vectorSel.addEventListener("change", () => onVector());
+  promptSel.addEventListener("change", () => onPrompt());
+  slider.addEventListener("input", render);
+
+  const hash = new URLSearchParams(location.hash.slice(1));
+  if (hash.get("model")) modelSel.value = hash.get("model")!;
+  onModel({ vector: hash.get("vector") ?? "formality", prompt: hash.get("prompt") ?? "3",
+            s: hash.has("s") ? Number(hash.get("s")) : -8 });
+</script>

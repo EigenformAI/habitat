@@ -1,0 +1,16 @@
+{
+  "name": "modulo-site",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "data": "python3 scripts/build_data.py --modulo ../modulo --results ../modulo/scratchpad --sessions ../modulo/scratchpad/self_steer/results",
+    "dev": "astro dev",
+    "build": "astro build",
+    "preview": "astro preview"
+  },
+  "dependencies": {
+    "@astrojs/mdx": "^4.3.14",
+    "astro": "^5.18.2",
+    "yaml": "^2.9.1"
+  }
+}

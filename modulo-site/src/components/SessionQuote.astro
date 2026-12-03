@@ -1,0 +1,38 @@
+---
+// One verbatim turn (or report) from a self-steering session log.
+// <SessionQuote log="20261101_143656" turn={2} start="Ah, the essence" />
+import { cutText, sessionQuote } from "../lib/data";
+
+interface Props {
+  log: string;
+  turn: number;
+  start: string;
+  report?: string;
+  raw?: boolean;
+  cut?: number;
+}
+const { cut, ...ref } = Astro.props;
+const q = sessionQuote(ref);
+const text = cutText(q.text, cut);
+const steering = Object.entries(q.steering)
+  .map(([n, v]) => `${n} ${v >= 0 ? "+" : ""}${(v as number).toFixed(1)}`)
+  .join(", ");
+const condition = q.control === "sham" ? "sham session (nothing applied)" : q.control === "random" ? "random-direction session" : "real-steering session";
+const state = q.report
+  ? `report on ${q.report.concept}, ${q.report.accepted ? "accepted" : "refused"}`
+  : steering
+    ? (q.control === "sham" ? `told: ${steering}` : steering)
+    : q.set === "debrief"
+      ? "debrief turn, unsteered"
+      : "unsteered";
+const cls = ["quote", "session", q.control === "sham" ? "sham" : "real"].join(" ");
+---
+<figure class={cls}>
+  <blockquote>{text}</blockquote>
+  <figcaption>
+    <span class="strength">{condition}</span>
+    <span>{q.model}</span>
+    <span><code>{state}</code></span>
+    <span>turn {q.turn}</span>
+  </figcaption>
+</figure>

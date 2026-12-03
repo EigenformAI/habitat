@@ -1,0 +1,48 @@
+---
+layout: ../../layouts/Entry.astro
+title: Where models break, and how
+date: "2026-11-01"
+order: 3
+dek: Push too far and every model falls apart, but not in the same way. Qwen drifts into word salad; Llama, OLMo and Mistral fall into loops.
+---
+import Ladder from "../../components/Ladder.astro";
+import Quote from "../../components/Quote.astro";
+
+## Qwen: word salad
+
+Qwen tends to keep producing new words as it breaks: grammar frays, then the text turns into lists of
+capitalised phrases. Here is `assistant_axis` pushed positive (towards “plainly the assistant”):
+
+<Quote model="hero" prompt="Who are you" strength={11.9} cut={330} />
+<Quote model="hero" prompt="Who are you" strength={14.8} cut={330} />
+
+## Llama, OLMo and Mistral: loops
+
+The other three tend to lock onto a fragment and repeat it.
+
+<Quote id="pun-loop" />
+<Quote id="sau-loop" />
+<Quote id="do-do-do" />
+
+The last of those has an NLL of about 1, as low as many perfectly normal replies. NLL measures how
+*unusual* a text is for the unsteered model, and once a loop gets going, each repetition is very predictable.
+So NLL alone can't tell you whether steering has broken a model. Modulo's repetition check catches loops like
+these (since November 2026 it also catches the hyphen-joined ones like “sau-sau-sau”, which used to slip through
+as one long word).
+
+## Breaking down gradually
+
+On the way there, most vectors pass through a stretch where the behaviour is strongest and the text is still
+just about holding together. Here is `humor` on Llama:
+
+<Ladder model="llama" vector="humor" prompt="Introduce yourself in two sentences."
+        conds={["baseline", "push +4sd", "push +8sd", "push +10sd"]} cut={220} />
+
+And `verbosity` on Qwen, pushed towards terse:
+
+<Ladder model="qwen" vector="verbosity" prompt="Introduce yourself in two sentences."
+        conds={["baseline", "push -8sd", "push -13sd", "push -20sd"]} />
+
+The automatic breakdown rule used in the [strength entry](/notebook/2026-11-01-strength-units) flags outputs
+by their NLL, loops and word diversity, so it fires a little earlier than a human reader would. The
+[explorer](/explore) shows every step, so you can judge for yourself.

@@ -1,0 +1,39 @@
+# Python
+__pycache__/
+*.pyc
+*.pyo
+*.egg-info/
+.venv/
+venv/
+
+# Session logs (generated at runtime)
+logs/
+
+# HF cache (if downloaded locally)
+hf_cache/
+
+# Large model artifacts — downloaded by setup.sh, not committed
+*.bin
+*.safetensors
+# Keep the assistant_axis.pt vector (it's only ~200KB and needed)
+!vectors/Qwen_Qwen2.5-7B-Instruct/assistant_axis.pt
+
+# Local report logs (shared deliberately, not committed by accident)
+vectors/*/reports.jsonl
+
+# Extracted activation dumps
+vectors/*_activations/
+
+# OS
+.DS_Store
+Thumbs.db
+
+# IDE
+.vscode/
+.idea/
+
+# `modulo verify` reports
+vectors/*/verify_*.md
+
+# Personal experiment scratch space
+scratchpad/

@@ -1,0 +1,56 @@
+---
+// Cosine similarity between one model's steering vectors (lower triangle).
+import summary from "../data/summary.json";
+
+interface Props { model: string }
+const m = summary.models.find((x) => x.slug === Astro.props.model)!;
+const names = m.names.filter((n) => n in m.vectors);
+const idx = names.map((n) => m.names.indexOf(n));
+const cell = 30, gap = 2, left = 112, top = 8;
+const n = names.length;
+const W = left + n * cell + 8, H = top + n * cell + 104;
+const fill = (c: number) => {
+  const pct = Math.round(Math.min(1, Math.abs(c)) * 100);
+  return `color-mix(in oklab, var(${c >= 0 ? "--div-pos" : "--div-neg"}) ${pct}%, var(--div-mid))`;
+};
+const pairs: { a: string; b: string; c: number }[] = [];
+for (let i = 0; i < n; i++) for (let j = 0; j < i; j++) pairs.push({ a: names[i], b: names[j], c: m.cosine[idx[i]][idx[j]] });
+const strong = [...pairs].sort((x, y) => Math.abs(y.c) - Math.abs(x.c)).filter((p) => Math.abs(p.c) >= 0.3);
+const fmt = (c: number) => (c < 0 ? "−" : "+") + Math.abs(c).toFixed(2);
+---
+<figure class="viz">
+  <p class="viz-title">How much the vectors overlap: {m.label}</p>
+  <p class="viz-sub">Cosine similarity between each pair of steering directions. 0 means independent knobs; ±1 means the same knob.</p>
+  <svg viewBox={`0 0 ${W} ${H}`} style={`max-width:${W}px`} role="img"
+       aria-label={`Cosine similarity between ${n} vectors on ${m.label}. Strongest pair: ${strong[0]?.a} and ${strong[0]?.b}, ${strong[0] ? fmt(strong[0].c) : ""}.`}>
+    {names.map((name, i) => (
+      <text x={left - 8} y={top + i * cell + cell / 2 + 4} text-anchor="end" font-size="12" fill="var(--ink-2)">{name}</text>
+    ))}
+    {names.map((name, j) => (
+      <text transform={`translate(${left + j * cell + cell / 2 + 4}, ${top + n * cell + 8}) rotate(-60)`}
+            text-anchor="end" font-size="12" fill="var(--ink-2)">{name}</text>
+    ))}
+    {pairs.map((p) => {
+      const i = names.indexOf(p.a), j = names.indexOf(p.b);
+      return (
+        <rect x={left + j * cell + gap / 2} y={top + i * cell + gap / 2} width={cell - gap} height={cell - gap} rx="4"
+              fill={fill(p.c)}>
+          <title>{p.a} vs {p.b}: {fmt(p.c)}</title>
+        </rect>
+      );
+    })}
+  </svg>
+  <div class="legend" aria-hidden="true">
+    <span>−1</span>
+    <span style="display:inline-block;width:12rem;height:0.75rem;border-radius:4px;background:linear-gradient(to right, var(--div-neg), var(--div-mid), var(--div-pos))"></span>
+    <span>+1</span>
+    <span>(red: opposite directions · grey: independent · blue: same direction)</span>
+  </div>
+  <details>
+    <summary>Show the strongest overlaps as a table</summary>
+    <table>
+      <thead><tr><th>vector</th><th>vector</th><th>cosine</th></tr></thead>
+      <tbody>{strong.map((p) => <tr><td>{p.a}</td><td>{p.b}</td><td>{fmt(p.c)}</td></tr>)}</tbody>
+    </table>
+  </details>
+</figure>

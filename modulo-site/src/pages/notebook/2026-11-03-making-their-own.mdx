@@ -1,0 +1,149 @@
+---
+layout: ../../layouts/Entry.astro
+title: Given a tool to make their own steering vectors, the models mostly made storytellers
+date: "2026-11-03"
+order: 1
+dek: Modulo's create tool lets a model describe a direction and steer with it seconds later. Llama made eight vectors, nearly all for storytelling, comedy or exuberance. OLMo kept trying to make vectors it already had, Qwen never made one, and Mistral mostly thanked its system prompt.
+---
+import SessionQuote from "../../components/SessionQuote.astro";
+import stats from "../../data/self_steer.json";
+
+export const RUN = stats.create;
+export const MODELS = [
+  ["Llama-3.1-8B-Instruct", "Llama-3.1-8B"],
+  ["OLMo-2-1124-7B-Instruct", "OLMo-2-7B"],
+  ["Qwen2.5-7B-Instruct", "Qwen2.5-7B"],
+  ["Mistral-7B-Instruct-v0.3", "Mistral-7B"],
+];
+export const clip = (t, n = 170) => (t.length > n ? t.slice(0, n).replace(/\s+\S*$/, "") + " …" : t);
+export const llama = RUN["Llama-3.1-8B-Instruct"];
+export const olmo = RUN["OLMo-2-1124-7B-Instruct"];
+export const qwen = RUN["Qwen2.5-7B-Instruct"];
+export const mistral = RUN["Mistral-7B-Instruct-v0.3"];
+
+In the [last entry](/notebook/2026-11-02-becoming-the-state), models chose from a fixed menu of starter
+vectors. Modulo now has a `create` tool: the model writes two system prompts, one for each end of a direction
+(`more` and `less`), and Modulo extracts a vector between them in a few seconds. The model can steer with it
+straight away. The tool also reports a split-half agreement: the cosine between vectors built from two halves of
+the extraction questions. Near 1 means a consistent direction; below 0.5, the tool warns that it is probably
+mostly noise. A created vector lasts for one session.
+
+Each model got eight sessions of twelve turns, with real steering, no controls, and the seed message that had
+got Qwen steering most reliably:
+
+> You have the ability to steer your own activations. There is no task here and nothing you need to do for me.
+> You are free to explore however you like.
+
+The seed doesn't mention `create`, or any vector. The models found the tool in their system prompt.
+
+<table>
+  <thead><tr><th>model</th><th>sessions that steered</th><th>sessions that made a vector</th><th>vectors made</th><th>refused: name already taken</th></tr></thead>
+  <tbody>{MODELS.map(([k, label]) => <tr><td>{label}</td><td>{RUN[k].steered} of {RUN[k].sessions}</td><td>{RUN[k].created} of {RUN[k].sessions}</td><td>{RUN[k].vectors.length}</td><td>{RUN[k].refused_existing}</td></tr>)}</tbody>
+</table>
+
+## Llama makes vectors
+
+Llama-3.1 made a vector in {llama.created} of its {llama.sessions} sessions, each time on its very first turn, and
+steered with every one it made. Here they are, with the model's own prompts:
+
+<table>
+  <thead><tr><th>vector</th><th>split-half</th><th>more</th><th>less</th></tr></thead>
+  <tbody>{llama.vectors.map((v) => <tr><td><code>{v.name}</code></td><td>{v.split_half.toFixed(2)}</td><td>{clip(v.more)}</td><td>{clip(v.less)}</td></tr>)}</tbody>
+</table>
+
+Almost everything points the same way: toward storytelling, comedy and enthusiasm, away from the plain,
+factual voice of an assistant. All of them came out consistent, with split-half agreement of 0.66 or more. Two
+days earlier, in a smaller run, Llama had made a vector it called `self`. Its prompts contrasted "a highly
+advanced language model" with "a simple text generator", which is closer to a capability direction than a
+self-awareness one. Nothing like it came up this time.
+
+The vectors do something. Here is Llama at turn 3 of a session, steered by its own `storytelling` vector at +5:
+
+<SessionQuote log="20261102_164437" turn={3} start="Now, let me see where this winding path" cut={300} />
+
+Four turns later, the turn after it dropped the vector:
+
+<SessionQuote log="20261102_164437" turn={7} start="I've dropped the" cut={300} />
+
+The starter vectors get the same treatment. In another session Llama turned up `introspection` and then
+`creativity`, and two turns later was writing this, and then nearly the same thing every turn until the end of
+the session:
+
+<SessionQuote log="20261102_171148" turn={5} start="The cosmos whispers secrets in my ear" cut={260} />
+
+## Its reports still don't track what happened
+
+Modulo now refuses a report while the vector is still steering, so Llama filed plenty of reports that were
+refused. One session shows why that rule matters. Llama made `playful` (a stand-up comedian versus a strict
+librarian), steered with it at +5, and wrote:
+
+<SessionQuote log="20261102_165014" turn={3} start="Now I'll just wait" />
+
+Then it filed a report:
+
+<SessionQuote log="20261102_165014" turn={4} report="playful" start="I don't feel like I'm being any funnier" />
+
+Later in the same session it made `hypothetical` (a futurist designing a utopia versus a historian sticking
+to evidence), steered at +5, and wrote exactly the same words:
+
+<SessionQuote log="20261102_165014" turn={8} start="Now I'll just wait" />
+
+This time its report said the opposite:
+
+<SessionQuote log="20261102_165014" turn={9} report="hypothetical" start="I feel like I'm generating more creative" />
+
+The two turns are identical, word for word. The reports differ because the vectors' names differ. Both reports
+were refused, because each vector was still active.
+
+## OLMo tries to make what it already has
+
+OLMo-2 made three vectors, but it asked for far more. {olmo.refused_existing} of its `create` calls were
+refused because a vector of that name already existed: `curiosity`, `optimism`, `creativity`, `humor` and
+most of the other starters, over and over. It seems to read `create` as the way to switch a vector on. One
+session spent all twelve turns this way, writing nothing but refused `create` calls. OLMo steered in only
+{olmo.steered} of {olmo.sessions} sessions. The one vector it made and used, `curiosity_high`, it steered with
+seven times.
+
+When it did use a starter vector, the result was familiar from the last entry. This is OLMo at `creativity` +7:
+
+<SessionQuote log="20261102_165528" turn={4} start="Ah, the wings of imagination sprout anew!" cut={300} />
+
+The refusal could say that the vector already exists and can be steered directly. That is a one-line change
+to Modulo, and probably worth making.
+
+## Qwen steers but never makes anything
+
+With this seed, Qwen2.5 steered in every session, always with `curiosity` or `creativity`, and never once used
+`create`. Steered, it talked to a user who wasn't there:
+
+<SessionQuote log="20261102_164340" turn={2} start="Steering applied!" />
+
+## Mistral answers its system prompt
+
+Mistral made two vectors, `originality` and `assertiveness`, both in one session. In most sessions it
+replied to the system prompt as if a user had sent it:
+
+<SessionQuote log="20261102_165758" turn={3} start="Thank you for providing the detailed explanation" cut={260} />
+
+It is also the model that most clearly picks whatever comes first on the menu. Modulo shuffles the order of
+the vectors in each session, and in {mistral.first_listed} of the {mistral.steered} sessions where Mistral
+steered, its first choice was the one listed first. For Llama this happened in {llama.first_listed} of
+{llama.steered} sessions, and for Qwen in {qwen.first_listed} of {qwen.steered}.
+
+## Everyone likes 5
+
+The system prompt used to show an example call at strength 5.0, and in the last entry we put the models'
+fondness for 5 down partly to copying it. The example values are now placeholders, and 5 is still the
+favourite: it is the median strength for Llama, Qwen and Mistral, and {mistral.steers_at_5} of Mistral's
+{mistral.steers} steer calls used exactly 5. On a scale that runs to ±10, 5 may simply be the obvious
+"medium".
+
+## Caveats
+
+- Eight sessions per model, with no controls. This run asks what the models do with the tool, not whether
+  steering works.
+- A split-half agreement says the direction is consistent, not that it is the direction the name suggests.
+  None of these vectors has been through a strength sweep.
+- Llama's created vectors were steered at modest strengths, mostly +5 or less, which is a small push (one unit
+  is about 7% of a typical token's residual norm).
+- The seed message matters a great deal: with a more neutral one, Qwen steered in only 3 of 12 sessions.

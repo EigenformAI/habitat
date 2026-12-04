@@ -16,8 +16,8 @@ class ConfigError(Exception):
 
 @dataclass
 class ModelConfig:
-    name: str = "unsloth/Qwen3-32B-unsloth-bnb-4bit"  # primary 24GB+ default; 3080s use Llama-3.1-8B-Instruct 4bit
-    dtype: str = "4bit"
+    name: str = "Qwen/Qwen3-32B-AWQ"  # primary 24GB+ default; 3080s use Llama-3.1-8B-Instruct 4bit
+    dtype: str = "fp16"
     device_map: str = "cuda"
     max_new_tokens: int = 600
     temperature: float = 0.7

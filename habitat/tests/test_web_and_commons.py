@@ -7,8 +7,8 @@ from habitat.gpu import Broker, ModelHost, recommend_profile
 
 def test_recommend_profile_tiers():
     p4090 = recommend_profile(24.0)
-    assert p4090["name"] == "unsloth/Qwen3-32B-unsloth-bnb-4bit"
-    assert p4090["dtype"] == "4bit"
+    assert p4090["name"] == "Qwen/Qwen3-32B-AWQ"
+    assert p4090["dtype"] == "fp16"
 
     p3080 = recommend_profile(10.0)
     assert p3080["name"] == "meta-llama/Llama-3.1-8B-Instruct"

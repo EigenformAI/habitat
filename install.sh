@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Single-command Linux installer & launcher for Modulo + Afterlife + Habitat.
 # Installs uv if missing, provisions .venv (inference/web) and .venv-train (Afterlife),
-# auto-detects GPU VRAM (4090+ -> Qwen3-32B 4bit, 3080/10-16GB -> Llama-3.1-8B-Instruct 4bit),
+# auto-detects GPU VRAM (4090+ -> Qwen/Qwen3-32B-AWQ, 3080/10-16GB -> Llama-3.1-8B-Instruct 4bit),
 # and prints how to launch `habitat up`.
 set -euo pipefail
 

@@ -43,8 +43,8 @@ def recommend_profile(vram_gb: float) -> dict[str, Any]:
     if vram_gb >= 20.0:
         return {
             "tier": "24gb+",
-            "name": "unsloth/Qwen3-32B-unsloth-bnb-4bit",
-            "dtype": "4bit",
+            "name": "Qwen/Qwen3-32B-AWQ",
+            "dtype": "fp16",
             "context_tokens": 8192,
             "max_new_tokens": 600,
             "eval_probe_max_new_tokens": 1024,

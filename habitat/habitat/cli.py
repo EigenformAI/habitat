@@ -16,6 +16,7 @@ from habitat.config import ConfigError, HabitatConfig
 
 # Afterlife trains on Unsloth's 4-bit copy; 4-bit checkpoints can also be served directly.
 TRAIN_CHECKPOINTS = {
+    "Qwen/Qwen3-32B-AWQ": "unsloth/Qwen3-32B-unsloth-bnb-4bit",
     "unsloth/Qwen3-32B-unsloth-bnb-4bit": "unsloth/Qwen3-32B-unsloth-bnb-4bit",
     "Qwen/Qwen3-32B": "unsloth/Qwen3-32B-unsloth-bnb-4bit",
     "Qwen/Qwen3-8B": "unsloth/Qwen3-8B-unsloth-bnb-4bit",

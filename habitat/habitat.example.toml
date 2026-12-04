@@ -1,10 +1,10 @@
 # Copy to habitat.toml (or run `habitat init --auto` to auto-detect GPU VRAM).
 
 [model]
-# 24GB+ (RTX 4090/3090): "unsloth/Qwen3-32B-unsloth-bnb-4bit" (4bit)
+# 24GB+ (RTX 4090/3090): "Qwen/Qwen3-32B-AWQ" (fp16)
 # 10-16GB (RTX 3080/4070): "meta-llama/Llama-3.1-8B-Instruct" (4bit)
-name = "unsloth/Qwen3-32B-unsloth-bnb-4bit"
-dtype = "4bit"
+name = "Qwen/Qwen3-32B-AWQ"
+dtype = "fp16"
 device_map = "cuda"
 max_new_tokens = 600
 temperature = 0.7

@@ -77,7 +77,7 @@ def hf_loader(name: str, dtype: str = "bf16", device_map: str = "cuda"):
             )
             model = AutoModelForCausalLM.from_pretrained(name, quantization_config=qcfg, device_map=device_map)
     else:
-        model = AutoModelForCausalLM.from_pretrained(name, dtype=getattr(torch, DTYPES[dtype]), device_map=device_map)
+        model = AutoModelForCausalLM.from_pretrained(name, torch_dtype=getattr(torch, DTYPES[dtype]), device_map=device_map)
     return model.eval(), tokenizer
 
 

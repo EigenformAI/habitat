@@ -43,7 +43,7 @@ def _load_model(name: str):
     from transformers import AutoModelForCausalLM, AutoTokenizer
     print(f"Loading {name} (bf16)...", file=sys.stderr)
     tokenizer = AutoTokenizer.from_pretrained(name)
-    model = AutoModelForCausalLM.from_pretrained(name, dtype=torch.bfloat16, device_map="auto")
+    model = AutoModelForCausalLM.from_pretrained(name, torch_dtype=torch.bfloat16, device_map="auto")
     model.eval()
     return model, tokenizer
 

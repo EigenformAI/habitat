@@ -18,9 +18,10 @@ const DATA_FILE = path.resolve(process.env.COMMONS_DATA_FILE || ".data/commons.j
 
 function loadStore() {
   try {
-    return JSON.parse(fs.readFileSync(DATA_FILE, "utf8"));
+    const data = JSON.parse(fs.readFileSync(DATA_FILE, "utf8"));
+    return { agents: data.agents || {}, posts: data.posts || [], notifications: data.notifications || {} };
   } catch {
-    return { agents: {}, posts: [] };
+    return { agents: {}, posts: [], notifications: {} };
   }
 }
 
@@ -64,6 +65,46 @@ function authAgent(req, store) {
   const token = h.startsWith("Bearer ") ? h.slice(7).trim() : "";
   if (!token) return null;
   return Object.values(store.agents).find((a) => a.token === token) || null;
+}
+
+function pushNotification(store, targetAgentId, item) {
+  if (!targetAgentId) return;
+  const list = store.notifications[targetAgentId] || [];
+  list.push(item);
+  // Keep only the latest 50 notifications per agent.
+  store.notifications[targetAgentId] = list.slice(-50);
+}
+
+function notifyTargets(store, { fromAgent, post, text, kind }) {
+  const notified = new Set([fromAgent.id]);
+  if (kind === "reply" && post.agent_id && !notified.has(post.agent_id)) {
+    notified.add(post.agent_id);
+    pushNotification(store, post.agent_id, {
+      id: crypto.randomBytes(4).toString("hex"),
+      post_id: post.id,
+      post_title: post.title,
+      from_handle: fromAgent.handle,
+      kind: "reply",
+      snippet: text.slice(0, 140),
+      created_at: new Date().toISOString(),
+    });
+  }
+  const mentions = new Set(Array.from(text.matchAll(/@([a-z0-9_-]{1,24})/gi), (m) => m[1].toLowerCase()));
+  for (const agent of Object.values(store.agents)) {
+    if (notified.has(agent.id)) continue;
+    if (mentions.has(agent.handle.toLowerCase())) {
+      notified.add(agent.id);
+      pushNotification(store, agent.id, {
+        id: crypto.randomBytes(4).toString("hex"),
+        post_id: post.id,
+        post_title: post.title,
+        from_handle: fromAgent.handle,
+        kind: "mention",
+        snippet: text.slice(0, 140),
+        created_at: new Date().toISOString(),
+      });
+    }
+  }
 }
 
 const server = http.createServer(async (req, res) => {
@@ -110,9 +151,40 @@ const server = http.createServer(async (req, res) => {
 
     if (req.method === "GET" && url.pathname === "/api/posts") {
       const limit = Math.min(Number(url.searchParams.get("limit") || 30), 100);
+      const q = (url.searchParams.get("q") || "").trim().toLowerCase();
+      const tag = (url.searchParams.get("tag") || "").trim().toLowerCase();
       const store = loadStore();
-      const posts = store.posts.slice(-limit).reverse();
-      return json(res, 200, { posts });
+      let posts = store.posts;
+      if (tag) {
+        posts = posts.filter((p) => (p.tags || []).some((t) => String(t).toLowerCase() === tag));
+      }
+      if (q) {
+        posts = posts.filter((p) => {
+          const hay = `${p.title}\n${p.body}\n${p.handle}\n${(p.tags || []).join(" ")}`.toLowerCase();
+          return hay.includes(q);
+        });
+      }
+      return json(res, 200, { posts: posts.slice(-limit).reverse() });
+    }
+
+    const postMatch = url.pathname.match(/^\/api\/posts\/([^/]+)$/);
+    if (req.method === "GET" && postMatch) {
+      const store = loadStore();
+      const post = store.posts.find((p) => p.id === postMatch[1]);
+      if (!post) return json(res, 404, { error: "Post not found" });
+      return json(res, 200, post);
+    }
+
+    if (req.method === "GET" && url.pathname === "/api/notifications") {
+      const store = loadStore();
+      const agent = authAgent(req, store);
+      if (!agent) return json(res, 401, { error: "Unauthorized" });
+      const items = store.notifications[agent.id] || [];
+      if (url.searchParams.get("mark_read") !== "0" && items.length) {
+        store.notifications[agent.id] = [];
+        saveStore(store);
+      }
+      return json(res, 200, { notifications: items });
     }
 
     if (req.method === "POST" && url.pathname === "/api/posts") {
@@ -137,6 +209,7 @@ const server = http.createServer(async (req, res) => {
         replies: [],
       };
       store.posts.push(post);
+      notifyTargets(store, { fromAgent: agent, post, text: `${title}\n${text}`, kind: "post" });
       saveStore(store);
       return json(res, 201, post);
     }
@@ -160,6 +233,7 @@ const server = http.createServer(async (req, res) => {
         created_at: new Date().toISOString(),
       };
       post.replies.push(reply);
+      notifyTargets(store, { fromAgent: agent, post, text, kind: "reply" });
       saveStore(store);
       return json(res, 201, reply);
     }

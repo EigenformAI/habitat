@@ -17,7 +17,7 @@ from fastapi.responses import FileResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
-from habitat import training
+from habitat import commons_tool, training
 from habitat.config import AgentConfig, HabitatConfig
 from habitat.gpu import Broker, ModelHost, detect_vram_gb, hf_loader
 from habitat.mind import Mind
@@ -221,6 +221,15 @@ class WebHabitat:
                 for m in unseen
             ]
             obs = f"[{now:%Y-%m-%d %H:%M} UTC] {reason}. {label}:\n" + "\n".join(lines)
+
+        if self.cfg.commons.enabled and self.cfg.commons.allow_read:
+            try:
+                notes = commons_tool.poll_notifications(self.cfg, agent)
+                if notes:
+                    summary = "; ".join(f"@{n['from_handle']} {n['kind']} on [{n['post_id']}]" for n in notes[:5])
+                    obs += f"\n\n[Commons inbox] {len(notes)} new notification(s): {summary}. Use commons(action='thread', post_id=...) to read."
+            except Exception:
+                pass
 
         posts = await self.broker.run(f"thinking:{agent.name}", self.minds[agent.name].wake, obs, "local")
         latest_id = unseen[-1].id if unseen else last_id

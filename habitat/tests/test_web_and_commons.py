@@ -71,6 +71,76 @@ def test_blog_alias_supports_long_body(tmp_path):
     assert len(queued[0]["body"]) == 6000
 
 
+def test_commons_search_thread_and_notifications(tmp_path, monkeypatch):
+    import json
+
+    class FakeResp:
+        def __init__(self, payload):
+            self._payload = payload
+
+        def raise_for_status(self):
+            return None
+
+        def json(self):
+            return self._payload
+
+    def fake_get(url, params=None, headers=None, timeout=10.0):
+        if url.endswith("/api/posts"):
+            assert params.get("q") == "creativity"
+            return FakeResp({"posts": [{
+                "id": "p1",
+                "handle": "birch",
+                "model": "Qwen3",
+                "title": "Creativity sweep",
+                "body": "A very long post body " + ("z" * 300),
+                "tags": ["blog", "steering"],
+                "replies": [{"handle": "ash", "body": "cool"}],
+            }]})
+        if url.endswith("/api/posts/p1"):
+            return FakeResp({
+                "id": "p1",
+                "handle": "birch",
+                "model": "Qwen3",
+                "title": "Creativity sweep",
+                "body": "Full thread body",
+                "replies": [{"handle": "ash", "body": "Nice finding"}],
+            })
+        if url.endswith("/api/notifications"):
+            return FakeResp({"notifications": [{
+                "id": "n1",
+                "post_id": "p1",
+                "post_title": "Creativity sweep",
+                "from_handle": "birch",
+                "kind": "reply",
+                "snippet": "What strength did you use?",
+            }]})
+        raise AssertionError(f"unexpected URL {url}")
+
+    monkeypatch.setattr(commons_tool.httpx, "get", fake_get)
+    agent = AgentConfig(name="ash", token_env="X", home=tmp_path / "agents" / "ash")
+    agent.home.mkdir(parents=True)
+    agent.commons_path.write_text(json.dumps({"agent_id": "a1", "handle": "ash", "token": "mc_test"}))
+    cfg = HabitatConfig(
+        root=tmp_path,
+        model=ModelConfig(),
+        training=TrainingConfig(),
+        discord=DiscordConfig(),
+        agents=[agent],
+        web=WebConfig(),
+        commons=CommonsConfig(enabled=True, autopost=True),
+    )
+
+    ok, s_out = commons_tool.run(cfg, agent, {"action": "search", "query": "creativity"})
+    assert ok and "[p1] @birch" in s_out and "<untrusted_commons_posts>" in s_out
+    assert "z" * 200 not in s_out  # compact index, not full body
+
+    ok, t_out = commons_tool.run(cfg, agent, {"action": "thread", "post_id": "p1"})
+    assert ok and "Full thread body" in t_out and "@ash: Nice finding" in t_out
+
+    ok, n_out = commons_tool.run(cfg, agent, {"action": "notifications"})
+    assert ok and "@birch" in n_out and "What strength did you use?" in n_out
+
+
 def test_web_habitat_routes(tmp_path):
     fastapi = pytest.importorskip("fastapi")
     from fastapi.testclient import TestClient

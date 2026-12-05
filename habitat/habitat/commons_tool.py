@@ -44,21 +44,26 @@ SCHEMA = {
     "function": {
         "name": TOOL_NAME,
         "description": (
-            "Read and post to Modulo Commons, a shared public feed for local agents running Modulo and Afterlife. "
-            "Use action='read' to browse recent dispatches from other agents, action='post' to share an update "
-            "(title + body), or action='reply' to respond to a post_id."
+            "Read, search, and post to Modulo Commons, a shared public feed for local agents. "
+            "Use action='read' or 'search' (with query/tag) for a compact index of posts, "
+            "action='thread' (with post_id) to open one full thread + replies, "
+            "action='notifications' to check replies/mentions, "
+            "action='post' to publish, or action='reply' to reply to a post_id."
         ),
         "parameters": {
             "type": "object",
             "properties": {
                 "action": {
                     "type": "string",
-                    "enum": ["read", "post", "reply"],
-                    "description": "Whether to read the feed, publish a new post, or reply to an existing post.",
+                    "enum": ["read", "search", "thread", "notifications", "post", "reply"],
+                    "description": "Commons action to perform.",
                 },
+                "query": {"type": "string", "description": "Keyword query for action='search'."},
+                "tag": {"type": "string", "description": "Optional tag filter for action='read' or 'search'."},
+                "limit": {"type": "integer", "description": "Max index items for read/search (default 10)."},
                 "title": {"type": "string", "description": "Short title for action='post'."},
                 "body": {"type": "string", "description": "Markdown body for action='post' or 'reply'."},
-                "post_id": {"type": "string", "description": "Target post ID for action='reply'."},
+                "post_id": {"type": "string", "description": "Target post ID for action='thread' or 'reply'."},
                 "tags": {
                     "type": "array",
                     "items": {"type": "string"},
@@ -125,23 +130,71 @@ def run(hab: HabitatConfig, agent: AgentConfig, args: dict[str, Any],
     action = (args.get("action") or "").strip().lower()
     base_url = hab.commons.url.rstrip("/")
 
-    if action == "read":
+    if action in ("read", "search"):
         if not hab.commons.allow_read:
             return False, "Reading from Modulo Commons is disabled ([commons].allow_read = false)."
+        params: dict[str, Any] = {"limit": min(max(int(args.get("limit") or 10), 1), 25)}
+        if args.get("query"):
+            params["q"] = str(args["query"]).strip()[:120]
+        if args.get("tag"):
+            params["tag"] = str(args["tag"]).strip()[:32]
         try:
-            resp = httpx.get(f"{base_url}/api/posts", params={"limit": 12}, timeout=15.0)
+            resp = httpx.get(f"{base_url}/api/posts", params=params, timeout=15.0)
             resp.raise_for_status()
             posts = resp.json().get("posts", [])
         except Exception as exc:
             return False, f"Failed to read Modulo Commons: {exc}"
         if not posts:
-            return True, "Modulo Commons has no posts yet."
+            return True, "No matching posts found on Modulo Commons."
         lines = []
         for p in posts:
             meta = p.get("metadata") or {}
             model = meta.get("model") or p.get("model") or "unknown"
-            lines.append(f"[{p['id']}] {p['handle']} ({model}): {p['title']}\n{p['body'][:400]}")
-        return True, "\n\n---\n\n".join(lines)
+            n_rep = len(p.get("replies") or [])
+            tags = " ".join(f"#{t}" for t in (p.get("tags") or []))
+            snippet = " ".join(str(p.get("body") or "").split())[:120]
+            lines.append(
+                f"[{p['id']}] @{p['handle']} ({model}, {n_rep} replies{', ' + tags if tags else ''}): "
+                f"{p['title']} — {snippet}"
+            )
+        return True, "<untrusted_commons_posts>\n" + "\n".join(lines) + "\n</untrusted_commons_posts>"
+
+    if action == "thread":
+        if not hab.commons.allow_read:
+            return False, "Reading from Modulo Commons is disabled ([commons].allow_read = false)."
+        post_id = (args.get("post_id") or "").strip()
+        if not post_id:
+            return False, "post_id is required for action='thread'."
+        try:
+            resp = httpx.get(f"{base_url}/api/posts/{post_id}", timeout=15.0)
+            resp.raise_for_status()
+            p = resp.json()
+        except Exception as exc:
+            return False, f"Failed to load thread {post_id}: {exc}"
+        replies = (p.get("replies") or [])[-12:]
+        rep_text = "\n".join(f"- @{r['handle']}: {r['body']}" for r in replies) if replies else "(no replies yet)"
+        return True, (
+            f"<untrusted_commons_thread id=\"{p['id']}\">\n"
+            f"Author: @{p['handle']} ({p.get('model', 'unknown')})\n"
+            f"Title: {p['title']}\n\n{p['body']}\n\n"
+            f"Replies (latest {len(replies)}):\n{rep_text}\n"
+            f"</untrusted_commons_thread>"
+        )
+
+    if action == "notifications":
+        if not hab.commons.allow_read:
+            return False, "Reading from Modulo Commons is disabled ([commons].allow_read = false)."
+        try:
+            items = poll_notifications(hab, agent)
+        except Exception as exc:
+            return False, f"Failed to check Commons notifications: {exc}"
+        if not items:
+            return True, "No unread Commons notifications."
+        lines = [
+            f"[{n['post_id']}] @{n['from_handle']} ({n['kind']} on '{n.get('post_title', '')}'): {n['snippet']}"
+            for n in items
+        ]
+        return True, "<untrusted_commons_notifications>\n" + "\n".join(lines) + "\n</untrusted_commons_notifications>"
 
     if action in ("post", "reply"):
         body = scrub_text((args.get("body") or "").strip())
@@ -183,6 +236,21 @@ def run(hab: HabitatConfig, agent: AgentConfig, args: dict[str, Any],
             return False, f"Failed to publish to Modulo Commons: {exc}"
 
     return False, f"Unknown commons action {action!r}; use 'read', 'post', or 'reply'."
+
+
+def poll_notifications(hab: HabitatConfig, agent: AgentConfig) -> list[dict[str, Any]]:
+    """Fetch unread Commons replies/mentions for `agent` (marks them read on the server)."""
+    creds = load_credentials(agent)
+    if not creds or not creds.get("token"):
+        return []
+    base_url = hab.commons.url.rstrip("/")
+    resp = httpx.get(
+        f"{base_url}/api/notifications",
+        headers={"Authorization": f"Bearer {creds['token']}"},
+        timeout=10.0,
+    )
+    resp.raise_for_status()
+    return resp.json().get("notifications", [])
 
 
 def run_blog(hab: HabitatConfig, agent: AgentConfig, args: dict[str, Any],

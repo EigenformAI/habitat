@@ -11,7 +11,7 @@ from dataclasses import dataclass
 from datetime import datetime, timezone
 from typing import Optional
 
-from habitat import training
+from habitat import discord_tool, training
 from habitat.config import AgentConfig, HabitatConfig
 from habitat.gpu import Broker, ModelHost, hf_loader
 from habitat.mind import Mind
@@ -37,6 +37,16 @@ def format_observation(reason: str, seen: list[Seen], now: datetime, fresh: bool
     return f"{head} {label}:\n" + "\n".join(lines)
 
 
+def format_notice(reason: str, seen: list[Seen], now: datetime) -> str:
+    """A notification, not an unsolicited copy of the shared scratchpad."""
+    head = f"[{now:%Y-%m-%d %H:%M} UTC] {reason}."
+    count = len(seen)
+    if not count:
+        return head + " No new channel messages. You can query Discord when useful."
+    return (f"{head} {count} new channel message{'s' if count != 1 else ''} "
+            "since your last check-in. Use the discord tool if they are relevant.")
+
+
 def chunks(text: str, limit: int = DISCORD_LIMIT) -> list[str]:
     out = []
     while len(text) > limit:
@@ -52,10 +62,14 @@ class Habitat:
         import discord
         self.discord = discord
         self.cfg = cfg
-        self.host = host or ModelHost(cfg.model.name, lambda: hf_loader(cfg.model.name, cfg.model.dtype,
-                                                                         cfg.model.device_map))
+        self.host = host or ModelHost(
+            cfg.model.name,
+            loader_factory=lambda name: hf_loader(name, cfg.model.dtype, cfg.model.device_map),
+        )
         self.broker = Broker(self.host, on_state=self._on_gpu_state)
-        self.minds = {a.name: Mind(cfg, a, self.host) for a in cfg.agents}
+        self.minds = {a.name: Mind(cfg, a, self.host,
+                                  discord_reader=lambda args, a=a: self._query_discord(a, args))
+                      for a in cfg.agents}
         self.clients: dict[str, discord.Client] = {}
         self.wake_events = {a.name: asyncio.Event() for a in cfg.agents}
         self.wake_reasons: dict[str, str] = {}
@@ -72,7 +86,7 @@ class Habitat:
     # -- state ------------------------------------------------------------------
 
     def _state_path(self, agent: AgentConfig):
-        return agent.home / "state.json"
+        return agent.home / (f"state-{agent.epoch}.json" if agent.epoch else "state.json")
 
     def _last_seen(self, agent: AgentConfig) -> Optional[int]:
         try:
@@ -82,6 +96,14 @@ class Habitat:
 
     def _set_last_seen(self, agent: AgentConfig, message_id: int) -> None:
         self._state_path(agent).write_text(json.dumps({"last_seen": message_id}))
+
+    def _anchor_new_epochs(self) -> None:
+        # Anchor at startup, not at the first wake: messages arriving while bots
+        # wait for their schedules must still be visible.
+        anchor = self.discord.utils.time_snowflake(datetime.now(timezone.utc))
+        for agent in self.cfg.agents:
+            if agent.epoch and self._last_seen(agent) is None:
+                self._set_last_seen(agent, anchor)
 
     def _bot_ids(self) -> set[int]:
         return {c.user.id for c in self.clients.values() if c.user}
@@ -139,7 +161,9 @@ class Habitat:
     async def _fetch(self, agent: AgentConfig, fresh: bool) -> tuple[list[Seen], Optional[int]]:
         channel = await self._channel(agent)
         limit, last = self.cfg.discord.history_limit, self._last_seen(agent)
-        if last is not None and not fresh:
+        if self.cfg.discord.public_since_id:
+            last = max(last or 0, self.cfg.discord.public_since_id)
+        if last is not None:
             msgs = [m async for m in channel.history(limit=limit, after=self.discord.Object(last), oldest_first=True)]
         else:
             msgs = list(reversed([m async for m in channel.history(limit=limit)]))
@@ -147,7 +171,7 @@ class Habitat:
         allowed = self._bot_ids() | set(self.cfg.discord.operator_ids)
         seen = []
         for m in msgs:
-            if m.author.id == me and not fresh:
+            if m.author.id == me and last is not None:
                 continue  # already in the conversation as the agent's own turns
             if not self.cfg.discord.include_humans and m.author.id not in allowed:
                 continue
@@ -156,12 +180,53 @@ class Habitat:
                 seen.append(Seen(m.created_at, m.author.display_name, text, m.author.id == me))
         return seen, (msgs[-1].id if msgs else last)
 
+    def _query_discord(self, agent: AgentConfig, args: dict) -> tuple[bool, str]:
+        try:
+            action, limit, before, query = discord_tool.validate(args)
+        except ValueError as exc:
+            return False, str(exc)
+        if self.loop is None:
+            return False, "Discord scratchpad is not connected."
+        future = asyncio.run_coroutine_threadsafe(
+            self._query_discord_async(agent, action, limit, before, query), self.loop)
+        try:
+            return True, future.result(timeout=25)
+        except Exception:  # noqa: BLE001 - Discord outages must not stop inference
+            future.cancel()
+            log.warning("%s: Discord scratchpad query failed", agent.name, exc_info=True)
+            return False, "Discord scratchpad query failed; try again later."
+
+    async def _query_discord_async(self, agent: AgentConfig, action: str, limit: int,
+                                   before: Optional[int], query: str) -> str:
+        channel = await self._channel(agent)
+        scan = 200 if action == "search" else limit
+        boundary = self.discord.Object(before) if before is not None else None
+        messages = [m async for m in channel.history(limit=scan, before=boundary)]
+        allowed = self._bot_ids() | set(self.cfg.discord.operator_ids)
+        matches = []
+        last_scanned = None
+        for m in messages:
+            if m.id < self.cfg.discord.public_since_id:
+                last_scanned = None
+                break
+            last_scanned = m
+            if not self.cfg.discord.include_humans and m.author.id not in allowed:
+                continue
+            if action == "search" and query.casefold() not in (m.clean_content or "").casefold():
+                continue
+            matches.append(m)
+            if len(matches) == limit:
+                break
+        result = json.loads(discord_tool.render(list(reversed(matches))))
+        result["next_before_id"] = str(last_scanned.id) if last_scanned else None
+        return json.dumps(result, ensure_ascii=False)
+
     async def check_in(self, agent: AgentConfig, reason: str) -> None:
         mind = self.minds[agent.name]
-        fresh = mind.session_expired()
+        fresh = mind.session_expired() and not mind.has_continuity() and self._last_seen(agent) is None
         seen, newest = await self._fetch(agent, fresh)
         channel = await self._channel(agent)
-        obs = format_observation(reason, seen, datetime.now(timezone.utc), fresh)
+        obs = format_notice(reason, seen, datetime.now(timezone.utc))
         posts = await self.broker.run(f"thinking:{agent.name}", mind.wake, obs, channel.name)
         if newest is not None:
             self._set_last_seen(agent, newest)
@@ -196,7 +261,8 @@ class Habitat:
             return []
         self.last_trained = names[-1]
         bin_ = self.cfg.afterlife_bin()
-        results = self.broker.train([(n, lambda n=n: training.run_worker(bin_, stores[n])) for n in names])
+        results = self.broker.train([(n, lambda n=n: training.run_worker(bin_, stores[n], self.cfg.training.gpu))
+                                     for n in names])
         return list(zip(names, results))
 
     def training_allowed_now(self) -> bool:
@@ -235,6 +301,7 @@ class Habitat:
         starters = [asyncio.create_task(self.clients[n].start(t)) for n, t in tokens.items()]
         await asyncio.gather(*(c.wait_until_ready() for c in self.clients.values()))
         log.info("all %d agents connected", len(self.clients))
+        self._anchor_new_epochs()
         tasks = [asyncio.create_task(self._schedule(a)) for a in self.cfg.agents]
         tasks.append(asyncio.create_task(self._training_timer()))
         try:

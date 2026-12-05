@@ -9,10 +9,12 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import shlex
 import subprocess
 import sys
 import tempfile
+from importlib.resources import files
 from pathlib import Path
 from typing import Optional
 
@@ -32,6 +34,7 @@ SCHEMA = {
         "name": TOOL_NAME,
         "description": (
             "Run an Afterlife command on your own memory store, e.g. args='status', "
+            "args='skill' for guide topics, args='skill --section TOPIC' to read one topic, "
             "args='nominate --reason \"worth keeping\"' with file_content set to an experience as JSON, "
             "args='import --tag discord' with file_content='@transcript' to store this session's "
             "conversation so far, or args='train --request --method asft'. Output is JSON."
@@ -72,6 +75,27 @@ def check(argv: list[str]) -> Optional[str]:
     return None
 
 
+def _skill(argv: list[str]) -> tuple[bool, str]:
+    guide = files("afterlife").joinpath("SKILL.md").read_text(encoding="utf-8")
+    headings = list(re.finditer(r"(?m)^## (.+)$", guide))
+    sections = {"overview": guide[:headings[0].start()].strip()}
+    for i, heading in enumerate(headings):
+        name = re.sub(r"[^a-z0-9]+", "-", heading.group(1).lower()).strip("-")
+        end = headings[i + 1].start() if i + 1 < len(headings) else len(guide)
+        sections[name] = guide[heading.start():end].strip()
+    if len(argv) == 1:
+        result = {"overview": sections["overview"], "sections": list(sections),
+                  "usage": "args='skill --section TOPIC' reads one section"}
+    elif len(argv) == 3 and argv[1] == "--section" and argv[2] in sections:
+        result = {"section": argv[2], "text": sections[argv[2]]}
+    else:
+        return False, "Choose skill or skill --section TOPIC. Topics: " + ", ".join(sections)
+    out = json.dumps(result, ensure_ascii=False)
+    if len(out) > MAX_OUTPUT_CHARS:
+        return False, "This guide section exceeds the tool output limit."
+    return True, out
+
+
 def run(args: str, file_content: Optional[str], store: Path, transcript: Optional[Path],
         timeout: float = 120) -> tuple[bool, str]:
     """Run one agent command. Returns (ok, text for the tool result)."""
@@ -84,6 +108,8 @@ def run(args: str, file_content: Optional[str], store: Path, transcript: Optiona
     problem = check(argv)
     if problem:
         return False, problem
+    if argv[0] == "skill":
+        return _skill(argv)
     tmp = None
     try:
         if file_content is not None and argv[0] not in ("--help", "-h") and _needs_file(argv):

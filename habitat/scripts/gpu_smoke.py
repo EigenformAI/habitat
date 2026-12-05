@@ -80,7 +80,7 @@ def main() -> int:
     def train_job():
         host.unload()
         report["vram_after_unload"] = vram()
-        result = broker.train([(trained.name, lambda: training.run_worker(cfg.afterlife_bin(), store))])
+        result = broker.train([(trained.name, lambda: training.run_worker(cfg.afterlife_bin(), store, cfg.training.gpu))])
         report["train_done_at"] = time.time()  # on the GPU thread, before the next job can start
         return result
 
@@ -99,6 +99,9 @@ def main() -> int:
                           "control_queued_seconds": round(wake_started - queued_at, 1),
                           "control_posts": control_posts}
     say("training", report["training"])
+    if any(not item.get("ok") for result in train_result for item in result.get("processed", [])):
+        broker.shutdown()
+        return 1
 
     # 4. The agent activates the run; its next session loads the adapter.
     act = afterlife(store, "activate", "--run", "latest")
@@ -118,7 +121,8 @@ def main() -> int:
     ok, msg, posts = broker.run_sync("thinking", ask_trained)
     log = [json.loads(line) for line in (trained.home / "logs" / f"{mind.session.id}.jsonl").open()]
     report["trained_answer"] = {"adapter": mind.session.run_id, "steer_applied": ok, "steer_msg": msg,
-                                "steering_before": log[-1]["steering_before"], "posts": posts,
+                                "steering_before": next(entry["steering_before"] for entry in reversed(log)
+                                                        if "steering_before" in entry), "posts": posts,
                                 "knows_fact": any("Mirrow" in p for p in posts), "vram": vram(),
                                 "peft_adapters": list(getattr(host.model, "peft_config", {}))}
     say("trained agent, new session", report["trained_answer"])

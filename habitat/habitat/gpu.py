@@ -1,6 +1,6 @@
 """The only code that touches the GPU.
 
-ModelHost keeps one copy of the base model and each agent's Afterlife adapter
+ModelHost keeps one base model loaded at a time and its agents' Afterlife adapters
 (PEFT, one named adapter per agent). Broker runs every GPU job, inference and
 training alike, on a single worker thread, so jobs never overlap: a training
 run can't be killed by an inference job grabbing VRAM, and inference waits
@@ -92,6 +92,9 @@ def infer_dtype(model_name: str, vram_gb: float) -> str:
 def hf_loader(name: str, dtype: str = "bf16", device_map: str = "cuda"):
     """Load an HF causal LM and its tokenizer (the default ModelHost loader)."""
     import torch
+    import transformers.activations as _acts
+    if not hasattr(_acts, "PytorchGELUTanh") and hasattr(_acts, "GELUTanh"):
+        _acts.PytorchGELUTanh = _acts.GELUTanh
     from transformers import AutoModelForCausalLM, AutoTokenizer
     tokenizer = AutoTokenizer.from_pretrained(name)
     if dtype == "4bit":
@@ -117,9 +120,11 @@ def adapter_key(agent: str, run_id: str) -> str:
 
 
 class ModelHost:
-    def __init__(self, name: str, loader: Optional[Callable[[], tuple[Any, Any]]] = None):
+    def __init__(self, name: str, loader: Optional[Callable[[], tuple[Any, Any]]] = None,
+                 loader_factory: Optional[Callable[[str], tuple[Any, Any]]] = None):
         self.name = name
-        self._loader = loader or (lambda: hf_loader(name))
+        self._loader_factory = loader_factory or (hf_loader if loader is None else None)
+        self._loader = loader or (lambda: self._loader_factory(name))
         self.base = None          # the HF model
         self.model = None         # the model to generate with: base, or a PeftModel wrapping it
         self.tokenizer = None
@@ -138,6 +143,19 @@ class ModelHost:
         self.model = self.base
         self._adapters = {}
         self.generation += 1
+
+    def select_model(self, name: str) -> None:
+        """Switch weights only between Broker jobs; no adapters cross model boundaries."""
+        if name == self.name:
+            return
+        if self._loader_factory is None:
+            raise RuntimeError("this ModelHost has no loader factory for switching models")
+        self.unload()
+        if self.cuda_allocated() > LEAK_BYTES:
+            raise RuntimeError("cannot switch models while the previous model still holds GPU memory")
+        self.name = name
+        self._loader = lambda: self._loader_factory(name)
+        self.tokenizer = None
 
     def unload(self) -> None:
         if not self.loaded:

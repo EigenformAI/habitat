@@ -1,4 +1,5 @@
 import json
+import os
 from datetime import datetime, timedelta, timezone
 
 from conftest import EXPERIENCE, afterlife
@@ -57,6 +58,19 @@ def test_run_worker_parses_json(tmp_path):
     script.write_text('#!/bin/sh\necho boom >&2\nexit 3\n')
     r = training.run_worker(script, tmp_path)
     assert r["ok"] is False and "boom" in r["error"] and r["returncode"] == 3
+
+
+def test_run_worker_selects_training_gpu(tmp_path, monkeypatch):
+    script = tmp_path / "afterlife"
+    script.write_text('#!/bin/sh\nprintf \'{"ok": true, "gpu": "%s", "home": "%s", "order": "%s"}\\n\' "$CUDA_VISIBLE_DEVICES" "$AFTERLIFE_HOME" "$CUDA_DEVICE_ORDER"\n')
+    script.chmod(0o755)
+    monkeypatch.setenv("CUDA_VISIBLE_DEVICES", "0")
+    result = training.run_worker(script, tmp_path, gpu=1)
+    assert result["gpu"] == "1"
+    assert result["order"] == "PCI_BUS_ID"
+    assert result["home"] == str(tmp_path)
+    assert os.environ["CUDA_VISIBLE_DEVICES"] == "0"
+    assert training.run_worker(script, tmp_path)["gpu"] == "0"
 
 
 def test_active_adapter(hab):

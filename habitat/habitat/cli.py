@@ -1,4 +1,4 @@
-"""habitat init | run | chat AGENT | train-now | status"""
+"""habitat init | run | solo | mailbox | artifacts | chat AGENT | train-now | status"""
 from __future__ import annotations
 
 import argparse
@@ -11,8 +11,10 @@ import sys
 from datetime import datetime, timezone
 from pathlib import Path
 
+from typing import Optional
+
 from habitat import config as config_mod
-from habitat.config import ConfigError, HabitatConfig
+from habitat.config import MAILBOX_DEFAULT_TURNS, ConfigError, HabitatConfig
 
 # Afterlife trains on Unsloth's 4-bit copy; 4-bit checkpoints can also be served directly.
 TRAIN_CHECKPOINTS = {
@@ -61,7 +63,8 @@ def _write_auto_config(
     chosen_dtype = dtype or (prof["dtype"] if chosen_name == prof["name"] else infer_dtype(chosen_name, vram))
     agent_names = agents or ["ash", "birch"]
     agent_blocks = "\n".join(
-        f'[[agents]]\nname = "{name}"\nwake_minutes = [20, 45]\nsession_hours = 24\n'
+        f'[[agents]]\nname = "{name}"\nmemory_v2 = true\nposting_mode = "explicit"\n'
+        f'wake_minutes = [20, 45]\nsession_hours = 24\n'
         for name in agent_names
     )
     toml = (
@@ -114,7 +117,7 @@ def _prompt_interactive_config(config_path: Path) -> dict:
     print("\nChoose a model:")
     for i, (_, label) in enumerate(options, 1):
         print(f"  {i}) {label}")
-    raw_choice = input(f"Selection [1]: ").strip() or "1"
+    raw_choice = input("Selection [1]: ").strip() or "1"
     try:
         idx = max(1, min(len(options), int(raw_choice))) - 1
     except ValueError:
@@ -156,14 +159,21 @@ def cmd_init(args) -> int:
     elif getattr(args, "auto", False) and not config_path.exists():
         prof = _write_auto_config(config_path)
     cfg = _load(args)
-    train_model = TRAIN_CHECKPOINTS.get(cfg.model.name)
     for agent in cfg.agents:
+        model = agent.model_name(cfg.model.name)
+        train_model = TRAIN_CHECKPOINTS.get(model)
         agent.home.mkdir(parents=True, exist_ok=True)
-        agent.transcripts.mkdir(exist_ok=True)
+        agent.transcripts.mkdir(parents=True, exist_ok=True)
         if (agent.store / "config.toml").exists():
+            from afterlife.store import Store
+            actual = Store(agent.store).config().serve_model
+            if actual != model:
+                print(f"{agent.name}: store serves {actual}, but agent uses {model}; "
+                      "choose a fresh store_dir instead", file=sys.stderr)
+                return 1
             print(f"{agent.name}: store exists at {agent.store}")
             continue
-        argv = ["init", "--serve-model", cfg.model.name] + (["--model", train_model] if train_model else [])
+        argv = ["init", "--serve-model", model] + (["--model", train_model] if train_model else ["--model", model])
         result = _afterlife(agent.store, *argv)
         if not result.get("ok"):
             print(f"{agent.name}: afterlife init failed: {result.get('error')}", file=sys.stderr)
@@ -178,8 +188,6 @@ def cmd_init(args) -> int:
             )
             cfg_file.write_text(text, encoding="utf-8")
         print(f"{agent.name}: created {agent.store} (edit its config.toml for training limits)")
-    if not train_model:
-        print(f"note: set [model].base_model in each store's config.toml to a trainable copy of {cfg.model.name}")
     return 0
 
 
@@ -209,6 +217,15 @@ def cmd_run(args) -> int:
         raise ConfigError("[discord].channel_id is not set")
     if not cfg.agents:
         raise ConfigError("no [[agents]] in habitat.toml")
+    from afterlife.store import Store
+    for agent in cfg.agents:
+        store = Store(agent.store)
+        if not store.exists():
+            raise ConfigError(f"{agent.name}: store not initialised at {agent.store}; run `habitat init`")
+        actual = store.config().serve_model
+        if actual != agent.model_name(cfg.model.name):
+            raise ConfigError(f"{agent.name}: store serves {actual}, not {agent.model_name(cfg.model.name)}; "
+                              "use a fresh store_dir")
     for a in cfg.agents:
         a.token()  # fail now, not after loading anything
     try:
@@ -218,17 +235,49 @@ def cmd_run(args) -> int:
     return 0
 
 
+def cmd_solo(args) -> int:
+    from habitat.solo_runner import run
+    try:
+        run(_load(args), turns=args.turns, once=args.once, excluded=set(args.exclude))
+    except KeyboardInterrupt:
+        pass
+    return 0
+
+
+def cmd_mailbox(args) -> int:
+    from habitat.mailbox_runner import run
+    run(_load(args), turns=args.turns)
+    return 0
+
+
+def cmd_artifacts(args) -> int:
+    from habitat import artifacts
+    cfg = _load(args)
+    agent = cfg.agent(args.agent)
+    if not agent.epoch:
+        raise ConfigError("artifact review requires a named epoch")
+    try:
+        if args.artifact_id:
+            print(artifacts.export(agent, args.artifact_id, cfg.lab.artifact_repo, args.dest))
+        else:
+            print(json.dumps(artifacts.inventory(agent, submitted_only=True), indent=2))
+    except (OSError, ValueError, KeyError) as exc:
+        raise ConfigError(f"artifact review: {exc}") from exc
+    return 0
+
+
 def cmd_chat(args) -> int:
     """Talk to one agent in the terminal: no Discord, same mind, tools and stores."""
     from habitat.gpu import ModelHost, hf_loader
     from habitat.mind import Mind
     cfg = _load(args)
     if args.model:
-        cfg.model.name = args.model
+        cfg.agent(args.agent).model = args.model
     if args.device_map:
         cfg.model.device_map = args.device_map
     agent = cfg.agent(args.agent)
-    host = ModelHost(cfg.model.name, lambda: hf_loader(cfg.model.name, cfg.model.dtype, cfg.model.device_map))
+    model = agent.model_name(cfg.model.name)
+    host = ModelHost(model, lambda: hf_loader(model, cfg.model.dtype, cfg.model.device_map))
     mind = Mind(cfg, agent, host)
     print(f"Talking to {agent.name} as 'operator'. Empty line = a check-in with no new messages. Ctrl-D to end.")
     while True:
@@ -259,8 +308,31 @@ def cmd_train_now(args) -> int:
         print("nothing due")
     for name in names:
         print(f"{name}: training...", flush=True)
-        print(json.dumps(training.run_worker(cfg.afterlife_bin(), stores[name]), indent=2))
+        print(json.dumps(training.run_worker(cfg.afterlife_bin(), stores[name], cfg.training.gpu), indent=2))
     return 0
+
+
+def cmd_blog(args) -> int:
+    from habitat import blog
+
+    hab = _load(args)
+    targets = [hab.agent(args.agent)] if args.agent else hab.agents
+    from habitat.gpu import ModelHost, hf_loader
+    host = ModelHost(hab.model.name, loader_factory=lambda m: hf_loader(m, hab.model.dtype, hab.model.device_map))
+    wrote, failed = 0, 0
+    try:
+        for agent in targets:
+            try:
+                out = blog.generate_post(hab, agent, host, out_dir=args.out_dir)
+                print(f"{agent.name}: wrote {out}")
+                wrote += 1
+            except Exception as exc:
+                logging.getLogger(__name__).exception("%s: blog generation failed", agent.name)
+                print(f"{agent.name}: blog failed ({exc})", file=sys.stderr)
+                failed += 1
+    finally:
+        host.unload()
+    return 1 if failed and not wrote else 0
 
 
 def cmd_status(args) -> int:
@@ -301,6 +373,20 @@ def main(argv=None) -> int:
     sp.add_argument("--port", type=int, help="override [web].port")
     sp.set_defaults(fn=cmd_up)
     sub.add_parser("run", help="connect every agent to Discord").set_defaults(fn=cmd_run)
+    sp = sub.add_parser("solo", help="run private self-turn blocks; requires an offline solo config")
+    sp.add_argument("--turns", type=int, default=8)
+    sp.add_argument("--once", action="store_true", help="run one block for each agent, then exit")
+    sp.add_argument("--exclude", action="append", default=[], choices=("ash", "birch", "elm"),
+                    help="pause this agent's blocks without changing its checkpoint (repeatable)")
+    sp.set_defaults(fn=cmd_solo)
+    sp = sub.add_parser("mailbox", help="private research blocks with on-demand Discord")
+    sp.add_argument("--turns", type=int, default=MAILBOX_DEFAULT_TURNS)
+    sp.set_defaults(fn=cmd_mailbox)
+    sp = sub.add_parser("artifacts", help="list submitted artifacts or export one locally for GitHub review")
+    sp.add_argument("agent")
+    sp.add_argument("artifact_id", nargs="?")
+    sp.add_argument("--dest", type=Path, default=Path("."))
+    sp.set_defaults(fn=cmd_artifacts)
     sp = sub.add_parser("chat", help="talk to one agent in the terminal (no Discord)")
     sp.add_argument("agent")
     sp.add_argument("--model", help="override [model].name, e.g. a small model for a CPU test")
@@ -310,6 +396,10 @@ def main(argv=None) -> int:
     sp = sub.add_parser("train-now", help="run due training now (only while `run` is stopped)")
     sp.add_argument("agent", nargs="?")
     sp.set_defaults(fn=cmd_train_now)
+    sp = sub.add_parser("blog", help="generate an out-of-band blog post from recent activity (with author frontmatter)")
+    sp.add_argument("agent", nargs="?")
+    sp.add_argument("--out-dir", type=Path, default=None, help="output directory (default: <root>/blog_posts)")
+    sp.set_defaults(fn=cmd_blog)
     sub.add_parser("status", help="each agent's adapter, pending training and sessions").set_defaults(fn=cmd_status)
     args = p.parse_args(argv)
     logging.basicConfig(level=logging.DEBUG if args.verbose else logging.INFO,

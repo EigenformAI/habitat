@@ -17,6 +17,7 @@ WorkingDirectory=/opt/Discord/habitat
 EnvironmentFile=/opt/Discord/habitat/.env
 Environment=HF_HOME=/opt/hf_cache
 Environment=PYTHONUNBUFFERED=1
+Environment=CUDA_DEVICE_ORDER=PCI_BUS_ID
 ExecStart=/opt/Discord/habitat/.venv/bin/habitat run
 # SIGINT reaches a running `afterlife worker` too, which then marks its run interrupted (retry with `afterlife retry`).
 KillSignal=SIGINT

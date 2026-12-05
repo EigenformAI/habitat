@@ -7,3 +7,5 @@ agents/*/
 !agents/.gitkeep
 .env
 gpu_smoke_report.json
+unsloth_compiled_cache/
+research/

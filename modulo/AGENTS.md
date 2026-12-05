@@ -13,7 +13,7 @@ A self-steering agent library: gives any local HF model the ability to steer its
 ```python
 from modulo import SteeringAgent
 
-agent = SteeringAgent(model, tokenizer)  # HF causal LM with model.model.layers
+agent = SteeringAgent(model, tokenizer)  # HF causal LM, plain or PEFT-wrapped
 result = agent.step(messages)             # -> StepResult
 messages += [{"role": "assistant", "content": result.raw_output}]
 messages += result.tool_messages()        # tool results back to the model
@@ -111,7 +111,9 @@ Two different parties find vectors, with different tools:
 | **The operator** (a person, or a coding agent setting up a run) | search your registries, the community index and the catalog (`modulo search`), import from HuggingFace or a directory (`modulo add`), extract (`modulo extract`), check (`modulo verify`) | — |
 | **The steered model**, mid-session | use the vectors on its menu, make new ones with `create` (session-only) | search, import, or keep anything past the session |
 
-The model can't reach the network or the registry by design: everything that enters its prompt comes from a source the operator chose, and a created vector's wording never reaches another session. If a model asks for a vector it can't make, or makes one worth keeping, getting it into the registry is the operator's job (see [Keeping a created vector](#keeping-a-created-vector)).
+The model can't reach the network or the registry by design: everything that enters its prompt comes from a source the operator chose. By default, a created vector's wording never reaches another session. A harness such as Habitat may explicitly checkpoint and restore the agent's own created vectors without promoting them to the shared registry; this is not a verified vector and should be treated as provisional. If a model asks for a vector it can't make, or makes one worth sharing, getting it into the registry is the operator's job (see [Keeping a created vector](#keeping-a-created-vector)).
+
+**Optional continuity:** `SteeringAgent.export_state()` returns a JSON-serializable checkpoint of active steering, decay/cooldowns, reports, and agent-made vectors. `restore_state(state)` accepts only the same model, control condition and creation mode, and checks each referenced vector file against its saved SHA-256; it does not serialize hooks or GPU activations. A harness calling `next_session()` after restore starts a new report interval while retaining steering. With `rotate_created=True`, six working slots can carry between sessions; at capacity, `create` retires the oldest inactive vector (preferring one with no report pending). The retired file and historical reports are not deleted. Without this opt-in, the standalone demo keeps the per-session limit and created vectors are session-only.
 
 ## Finding, adding and running vectors: the `modulo` command
 
@@ -412,4 +414,4 @@ Run the GPU tests after touching anything in the steering path (`_SteeringHooks`
 - **An index vector doesn't load**: Check the `[registry]` lines printed at startup. A sha256 mismatch on a cached file means the file in `vectors/<model_slug>/` isn't the one the index pins; delete it to re-download. Unverified entries also need `include_community=True`.
 - **Steering seems to have no effect**: Run `python verify_vector.py --vector <name> --strength 12`. If the ± outputs match the baseline, the vector (not the steering) is the problem.
 - **Model downloaded twice**: `HF_HOME` is set to `/workspace/hf_cache` when `/workspace` exists, which only works if `config` is imported before `transformers` (the entry points do this). Older runs may have left a copy in `~/.cache/huggingface`.
-- **`model.model.layers` not found**: The library assumes standard HF architecture. Custom model classes may need adapter code.
+- **"Can't find the decoder layers"**: `modulo.layers.decoder_layers` looks through PEFT wrappers and tries the usual paths (`model.layers`, `model.language_model.layers`, `transformer.h`, `gpt_neox.layers`, ...), then any `ModuleList` as long as the config's `num_hidden_layers`. A custom model class that matches none of these needs its path added to `LAYER_PATHS`.

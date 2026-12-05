@@ -1,9 +1,7 @@
-"""The `persona` tool: an agent writes its own description, which tops its system prompt.
+"""Legacy persona tool, retained for historical callers.
 
-persona.md holds the current text; persona_history.jsonl keeps every version, so
-an operator can see how an agent's picture of itself changes (and whether that
-follows its steering or adapters). An operator can seed persona.md by hand
-before the first run; after that it's the agent's.
+Habitat no longer offers this tool or reads persona.md into prompts. Existing
+persona.md and persona_history.jsonl files remain available for inspection.
 """
 from __future__ import annotations
 

@@ -1,0 +1,345 @@
+import asyncio
+import json
+import os
+from pathlib import Path
+from types import SimpleNamespace
+
+import pytest
+from modulo.agent import SteeringAgent, ToolCall, ToolResult
+from modulo.registry import VectorRegistry
+
+from habitat import artifacts, solo_rest
+from habitat.config import ConfigError
+from habitat.gpu import ModelHost
+from habitat.mailbox_runner import MailboxHabitat, validate
+from habitat.research_block import FIVE_TURNS, FOUNDING_MESSAGE, SCHEMAS, ResearchMind, steering_prompt
+from test_solo import FakeSoloSteer
+
+
+def call(name, args):
+    return ToolCall(name, args, json.dumps({"name": name, "arguments": args}))
+
+
+def research_mind(hab, script, *, read=None, post=None):
+    agent = hab.agent("ash")
+    agent.epoch = "mailbox-test"
+    host = ModelHost(agent.model_name(hab.model.name), loader=lambda: (object(), None))
+    steer = FakeSoloSteer(script)
+    return ResearchMind(
+        hab, agent, host, steer_factory=lambda _: steer,
+        discord_reader=read or (lambda _: pytest.fail("unexpected Discord read")),
+        discord_poster=post or (lambda _: pytest.fail("unexpected Discord post")),
+    ), steer
+
+
+def test_one_budget_with_narrative_and_final_warning(hab):
+    mind, steer = research_mind(hab, [])
+    mind.block()
+    assert len(steer.seen) == 50
+    prompts = [messages[0]["content"] for messages, _ in steer.seen]
+    assert prompts[0].startswith("You are ash, a resident researcher")
+    assert "Peers: birch" in prompts[0]
+    assert [i for i, prompt in enumerate(prompts) if FOUNDING_MESSAGE in prompt] == [0]
+    assert [i for i, prompt in enumerate(prompts) if FIVE_TURNS in prompt] == [45]
+    tools = {schema["function"]["name"] for schema in steer.seen[0][1]["tools"]}
+    assert {"discord", "post", "research", "bench", "help", "recall"} <= tools
+    assert "scratchpad" not in tools and "afterlife" not in tools
+    assert len(mind.transcript_path.read_text()) > 0
+
+
+def test_mention_arriving_mid_block_reaches_next_turn(hab):
+    mind, steer = research_mind(hab, [])
+    acknowledged = []
+    updates = iter([("", None), ('{"discord_scratchpad":[{"text":"Alder, why?"}]}',
+                                lambda: acknowledged.append(True))])
+    mind.discord_mentions = lambda: next(updates)
+
+    mind.block(2)
+
+    assert "Alder, why?" not in str(steer.seen[0][0])
+    assert "Alder, why?" in str(steer.seen[1][0])
+    assert "You have no obligation to answer" in str(steer.seen[1][0])
+    assert acknowledged == [True]
+
+
+def test_mailbox_post_can_reply_to_a_specific_message(hab):
+    sent = []
+    mind, _ = research_mind(hab, [("", [call("post", {"content": "How did it compare?", "reply_to": "123"})])],
+                            post=lambda content, target: (sent.append((content, target)) or True, "Sent."))
+    mind.block(1)
+    assert sent == [("How did it compare?", 123)]
+
+
+def test_mailbox_context_can_be_raised(hab):
+    hab.model.mailbox_context_tokens = 8192
+    mind, steer = research_mind(hab, [])
+    mind.block(1)
+    assert steer.seen[0][1]["prompt_budget"] == 8192 - hab.model.max_new_tokens
+
+
+def test_persistent_instructions_are_revised_once_at_expired_restart(hab):
+    from datetime import timedelta
+    from habitat.mind import now_utc
+
+    original, _ = research_mind(hab, [])
+    original.block(1)
+    old_path = original.transcript_path
+    old = json.loads(old_path.read_text())
+    old["started"] = (now_utc() - timedelta(hours=original.agent.session_hours + 1)).isoformat()
+    old_path.write_text(json.dumps(old))
+
+    resumed, steer = research_mind(hab, [
+        ("", [call("self_instructions", {"action": "replace", "text": "Value direct observation."})]),
+    ])
+    resumed.block(1)
+    assert "In light of what you’ve experienced" in steer.seen[0][0][-1]["content"]
+    assert "Value direct observation." in steer.seen[1][0][0]["content"]
+    assert len(list(resumed.instruction_dir.glob("*.json"))) == 1
+    assert not any("self_instructions" in m["content"] for m in resumed.session.messages)
+
+    resumed.transcript_path.unlink()  # Simulate restart before the new transcript was saved.
+    again, steer = research_mind(hab, [])
+    again.block(1)
+    assert len(steer.seen) == 1
+    assert "Value direct observation." in steer.seen[0][0][0]["content"]
+
+
+def test_only_explicit_sharing_and_on_demand_reads(hab, monkeypatch):
+    posts, reads, pins = [], [], []
+    script = [
+        ("private finding", []),
+        ("", [call("bench", {"action": "assess"})]),
+        ("", [call("discord", {"action": "recent"})]),
+        ("", [call("post", {"content": "Want to test this together?"})]),
+        ("", [call("research", {"action": "propose", "title": "Trial", "question": "Why?",
+                                "observation": "A weak effect", "limitations": "One trial",
+                                "next_test": "Change the question"})]),
+        ("", [call("research", {"action": "pin", "entry_id": "example"})]),
+    ]
+    mind, steer = research_mind(
+        hab, script, read=lambda args: (reads.append(args) or True, "peer observation"),
+        post=lambda content: (posts.append(content) or True, "posted"),
+    )
+
+    original = steer.step
+
+    def step(*args, **kwargs):
+        result = original(*args, **kwargs)
+        if len(steer.seen) == 1:
+            result.tool_results.append(ToolResult("report", {"concept": "humor"}, True, "private report"))
+        return result
+
+    steer.step = step
+    monkeypatch.setattr("habitat.solo_bench.run", lambda *_: (True, "private bench assessment"))
+    monkeypatch.setattr("habitat.lab.publish", lambda *args, **kwargs: (pins.append(args) or True, "published"))
+    mind.block(6)
+    assert reads == [{"action": "recent"}]
+    assert posts == ["Want to test this together?"]
+    assert pins[0][2]["action"] == "pin" and len(pins) == 1
+    assert "peer observation" in str(steer.seen[3][0])
+    assert "private bench assessment" in mind.transcript_path.read_text()
+    assert "private report" in mind.transcript_path.read_text()
+
+
+def test_mailbox_saves_private_workspace_artifact(hab):
+    script = [
+        ("", [call("workspace", {"action": "write", "workspace": "study",
+                                 "file": "probe.py", "text": "print(5)\n"})]),
+        ("", [call("artifact", {"action": "save", "workspace": "study", "files": ["probe.py"],
+                                "title": "Sum probe", "summary": "A reusable baseline",
+                                "reproduce": "python files/probe.py", "results": "Prints 5",
+                                "limitations": "Only one trial"})]),
+    ]
+    mind, steer = research_mind(hab, script)
+
+    mind.block(2)
+
+    tools = {schema["function"]["name"] for schema in steer.seen[0][1]["tools"]}
+    assert {"workspace", "artifact"} <= tools
+    [snapshot] = artifacts.inventory(mind.agent)
+    assert snapshot["submitted"] is False
+    assert artifacts.run(mind.agent, mind.session, hab, {
+        "action": "read", "artifact_id": snapshot["artifact_id"], "file": "probe.py",
+    }) == (True, "print(5)\n")
+
+
+def test_long_result_is_retrievable_and_private(hab):
+    mind, steer = research_mind(hab, [("", [call("discord", {"action": "recent"})])],
+                                read=lambda _: (True, "private long text " * 200))
+    mind.block(2)
+    saved = list(mind.result_dir.glob("*.txt"))
+    assert len(saved) == 1
+    assert saved[0].stat().st_mode & 0o777 == 0o600
+    assert "Full result: recall" in str(steer.seen[1][0])
+    ok, page = mind._recall({"id": saved[0].stem, "offset": 900})
+    assert ok and "private long text" in page and "Next page:" in page
+
+
+def test_stop_and_resume_keep_state_without_old_scratchpad(hab):
+    mind, steer = research_mind(hab, [("my open question", [])])
+    mind.block(50, stopping=lambda: len(steer.seen) == 1)
+    assert len(steer.seen) == 1
+    steer.active["humor"] = 4
+    mind._save_transcript()
+    (mind.agent.home / "scratchpad-mailbox-test.md").write_text("legacy private note")
+
+    resumed, new_steer = research_mind(hab, [])
+    resumed.block(2)
+    assert resumed.session.id == mind.session.id
+    assert new_steer.active == {"humor": 4}
+    assert "my open question" in str(new_steer.seen[0][0])
+    assert "legacy private note" not in str(new_steer.seen[0][0])
+    assert "The habitat restarted" in new_steer.seen[0][0][0]["content"]
+    assert "The habitat restarted" not in str(new_steer.seen[1][0])
+
+
+def test_rest_ends_block_early(hab):
+    mind, steer = research_mind(hab, [("", [call("rest", {"minutes": 15})])])
+    mind.block()
+    assert len(steer.seen) == 1
+    assert solo_rest.seconds_remaining(mind.agent) > 0
+    assert mind.transcript_path.is_file()
+
+
+def test_mailbox_validation(hab, monkeypatch):
+    monkeypatch.setenv("HF_HUB_OFFLINE", "1")
+    monkeypatch.setenv("TRANSFORMERS_OFFLINE", "1")
+    with pytest.raises(ConfigError, match="training"):
+        validate(hab)
+    hab.training.enabled = False
+    with pytest.raises(ConfigError, match="named epoch"):
+        validate(hab)
+    for agent in hab.agents:
+        agent.epoch = "mailbox-test"
+    validate(hab)
+    hab.lab.allow_public_publish = True
+    with pytest.raises(ConfigError, match="history boundary"):
+        validate(hab)
+    hab.lab.repo, hab.lab.remote, hab.discord.public_since_id = "lab", "origin", 1
+    validate(hab)
+    hab.discord.channel_id = 0
+    with pytest.raises(ConfigError, match="channel_id"):
+        validate(hab)
+
+
+def test_runner_sends_an_explicit_post_immediately(hab):
+    for agent in hab.agents:
+        agent.epoch = "mailbox-test"
+    runner = MailboxHabitat(hab)
+    sent = []
+
+    async def send(agent, content):
+        sent.append((agent.name, content))
+
+    runner._send = send
+    mind, steer = research_mind(hab, [("", [call("post", {"content": "Hi Birch"})]), ("private", [])],
+                                post=lambda text: runner._post(hab.agent("ash"), text))
+    runner.minds["ash"] = mind
+    runner.turns = 2
+
+    async def main():
+        runner.loop = asyncio.get_running_loop()
+        await asyncio.wait_for(runner.block(hab.agent("ash")), 3)
+
+    try:
+        asyncio.run(main())
+        assert sent == [("ash", "Hi Birch")]
+        assert "Posted to the shared Discord scratchpad" in str(steer.seen[1][0])
+    finally:
+        runner.broker.shutdown()
+
+
+def test_stop_during_discord_startup_ends_the_run(hab, monkeypatch):
+    for agent in hab.agents:
+        agent.epoch = "mailbox-test"
+        monkeypatch.setenv(agent.token_env, "token")
+    runner = MailboxHabitat(hab)
+    closed = []
+
+    class Stalled:
+        async def start(self, _token):
+            await asyncio.Event().wait()
+
+        async def wait_until_ready(self):
+            await asyncio.Event().wait()
+
+        async def close(self):
+            closed.append(True)
+
+    runner.clients = {a.name: Stalled() for a in hab.agents}
+
+    async def main():
+        asyncio.get_running_loop().call_soon(runner.request_stop)
+        await asyncio.wait_for(runner.run(), 2)
+
+    asyncio.run(main())
+    assert len(closed) == len(hab.agents)
+
+
+@pytest.mark.parametrize("model", ["Qwen--Qwen3-8B", "meta-llama--Llama-3.1-8B-Instruct",
+                                  "mistralai--Mistral-7B-Instruct-v0.3"])
+def test_compact_prompt_with_real_tokenizer(hab, tmp_path, model, monkeypatch):
+    tokenizer_dir = os.getenv("HABITAT_TOKENIZER_DIR")
+    if not tokenizer_dir:
+        pytest.skip("Point HABITAT_TOKENIZER_DIR at local model tokenizer directories.")
+    from transformers import AutoTokenizer
+
+    tokenizer = AutoTokenizer.from_pretrained(Path(tokenizer_dir) / model, local_files_only=True)
+    mind, _ = research_mind(hab, [])
+    registry = VectorRegistry(tmp_path / "vectors")
+    steer = SteeringAgent(SimpleNamespace(device="cpu"), tokenizer, registry=registry,
+                          model_name=model, auto_extract=False)
+    steer._prompt_budget = 3796
+    steer._steering_prompt = steering_prompt
+    for notice in (FOUNDING_MESSAGE, "", FIVE_TURNS):
+        prompt = mind._prompt(notice)
+        messages = [{"role": "system", "content": prompt}, {"role": "user", "content": "Begin."}]
+        for i in range(30):
+            messages += [{"role": "assistant", "content": "older reasoning " * 200},
+                         {"role": "tool", "content": f"result {i}"}]
+        inputs = steer._encode(messages)
+        decoded = tokenizer.decode(inputs.input_ids[0])
+        assert inputs.input_ids.shape[1] <= 3796
+        assert "resident researcher" in decoded and "result 29" in decoded
+        assert "result 0" not in decoded
+        assert 'research(action="list")' in decoded
+        if notice:
+            assert notice in decoded
+
+    monkeypatch.setattr(steer, "_generate_ids", lambda *args: None)
+    monkeypatch.setattr(steer, "_decode", lambda *args: '{"name":"help","arguments":{"tool":"bench"}}')
+    result = steer.step(messages, tools=SCHEMAS, prompt_budget=3796,
+                        steering_prompt=steering_prompt, render_tool_schemas=False)
+    assert [item.name for item in result.other_tool_calls] == ["help"]
+    mind.session = SimpleNamespace(steer=steer)
+    ok, detail = mind._help(result.other_tool_calls[0].arguments)
+    assert ok and '"compare"' in detail and '"strength"' in detail
+
+
+def test_repeated_validation_failures_pause_tool_for_one_turn(hab, monkeypatch):
+    script = [
+        ("", [call("literature", {"query": "activation steering", "extra": n})])
+        for n in range(4)
+    ]
+    script.append(("", [call("literature", {"action": "search", "query": "activation steering"})]))
+    mind, steer = research_mind(hab, script)
+    original = mind._tool
+    executed = []
+
+    def run_tool(name, args, *rest):
+        executed.append((name, args))
+        if args.get("action") == "search":
+            return True, "one paper"
+        return original(name, args, *rest)
+
+    monkeypatch.setattr(mind, "_tool", run_tool)
+    mind.block(5)
+    correction = steer.seen[1][0][-1]["content"]
+    assert {"name": "literature", "arguments": {"action": "search", "query": "activation steering"}} == (
+        json.loads(json.loads(correction)["message"].split("Example call: ", 1)[1].split(". Use", 1)[0])
+    )
+    prompts = [messages[0]["content"] for messages, _ in steer.seen]
+    assert [i for i, p in enumerate(prompts) if "Private recovery turn" in p] == [3]
+    assert 'literature(action="search", query)' not in prompts[3]
+    assert 'literature(action="search", query)' in prompts[4]
+    assert len(executed) == 4 and executed[-1][1]["action"] == "search"

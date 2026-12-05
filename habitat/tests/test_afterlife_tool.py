@@ -1,7 +1,25 @@
 import json
+from importlib.resources import files
 
 from conftest import EXPERIENCE
 from habitat import afterlife_tool as tool
+
+
+def test_skill_is_retrievable_by_bounded_sections(hab):
+    store = hab.agent("ash").store
+    ok, out = tool.run("skill", None, store, None)
+    assert ok and len(out) <= tool.MAX_OUTPUT_CHARS
+    index = json.loads(out)
+    assert "training" in index["sections"] and "overview" in index["sections"]
+    sections = []
+    for topic in index["sections"]:
+        ok, out = tool.run(f"skill --section {topic}", None, store, None)
+        assert ok and len(out) <= tool.MAX_OUTPUT_CHARS
+        sections.append(json.loads(out)["text"])
+    guide = files("afterlife").joinpath("SKILL.md").read_text(encoding="utf-8")
+    assert "\n\n".join(sections) == guide.strip()
+    ok, out = tool.run("skill --section missing", None, store, None)
+    assert not ok and "Topics:" in out
 
 
 def test_refuses_operator_commands_and_paths(hab):

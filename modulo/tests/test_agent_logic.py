@@ -3,6 +3,7 @@
 No model is loaded; SteeringAgent runs against a stub registry.
 """
 from contextlib import nullcontext
+from types import SimpleNamespace
 
 import pytest
 import torch
@@ -153,6 +154,79 @@ def test_repeated_turn_regenerates_with_notice(agent, monkeypatch):
     assert [m["content"] for m in result.tool_messages()] == [REPEAT_NOTICE]
 
 
+def test_repeated_retry_is_discarded(agent, monkeypatch):
+    class FakeInputs:
+        def __init__(self, msgs):
+            self.msgs = msgs
+            self.input_ids = torch.zeros(1, 1)
+
+    outputs = [STORY, STORY]
+    monkeypatch.setattr(agent, "_encode", lambda msgs: FakeInputs(msgs))
+    monkeypatch.setattr(agent, "_build_steering_context", lambda prompt_len: nullcontext())
+    stub_generation(agent, monkeypatch, lambda inputs, *args: outputs.pop(0))
+
+    history = [{"role": "user", "content": "What's new?"},
+               {"role": "assistant", "content": STORY}]
+    result = agent.step(history)
+    assert result.repeated_output == STORY
+    assert result.raw_output == result.prose == ""
+    assert not result.tool_calls and not result.other_tool_calls
+    assert [m["content"] for m in result.tool_messages()] == [REPEAT_NOTICE]
+
+
+def test_checkpoint_restores_active_and_created_vectors(agent, tmp_path):
+    torch.save(torch.ones(8), tmp_path / "a.pt")
+    created_file = tmp_path / "created" / "session_made.pt"
+    created_file.parent.mkdir()
+    torch.save(torch.ones(8), created_file)
+    made = VectorEntry(name="made", file="created/session_made.pt", layer=0)
+    agent.registry.add_session_entry(made)
+    agent.created["made"] = {"more": "curious", "less": "bored", "file": made.file}
+    assert agent.apply("made", 3)[0]
+    agent.decay()
+    state = agent.export_state()
+    restored = SteeringAgent(None, None, model_name="test/model",
+                             registry=StubRegistry(vectors_dir=tmp_path))
+    restored.restore_state(state)
+    assert restored.registry.get("made") == made
+    assert restored.created == agent.created
+    assert restored.active["made"].current_strength == agent.active["made"].current_strength
+    assert restored.turn == agent.turn and restored.session_id == agent.session_id
+    restored.decay()
+    assert restored.active["made"].current_strength < agent.active["made"].current_strength
+
+
+def test_checkpoint_refuses_wrong_model_or_changed_vector(agent, tmp_path):
+    torch.save(torch.ones(8), tmp_path / "a.pt")
+    assert agent.apply("a", 4)[0]
+    state = agent.export_state()
+    wrong = SteeringAgent(None, None, model_name="other/model",
+                          registry=StubRegistry(vectors_dir=tmp_path))
+    with pytest.raises(ValueError, match="different"):
+        wrong.restore_state(state)
+    torch.save(torch.zeros(8), tmp_path / "a.pt")
+    fresh = SteeringAgent(None, None, model_name="test/model",
+                          registry=StubRegistry(vectors_dir=tmp_path))
+    with pytest.raises(ValueError, match="changed"):
+        fresh.restore_state(state)
+    assert not fresh.active
+
+
+def test_checkpoint_is_atomic_when_metadata_is_incomplete(agent, tmp_path):
+    (tmp_path / "created").mkdir(exist_ok=True)
+    torch.save(torch.ones(8), tmp_path / "created" / "thought.pt")
+    entry = VectorEntry(name="thought", file="created/thought.pt", layer=0)
+    agent.registry.add_session_entry(entry)
+    agent.created["thought"] = {"file": entry.file}
+    state = agent.export_state()
+    del state["reported_turn"]
+    fresh = SteeringAgent(None, None, model_name="test/model",
+                          registry=StubRegistry(vectors_dir=tmp_path))
+    with pytest.raises(ValueError, match="incomplete"):
+        fresh.restore_state(state)
+    assert not fresh.created and not fresh.registry.session_names
+
+
 # --- auto-extraction ---
 
 def test_missing_starter_vectors_extracted_alongside_index_vectors(tmp_path, monkeypatch):
@@ -300,9 +374,31 @@ def _reportable(agent, name, strength=5.0):
 
 def test_report_parses_string_booleans(agent):
     _reportable(agent, "b")
-    agent._execute(ToolCall("report", {"concept": "b", "worked": "false"}, ""))
-    agent._execute(ToolCall("report", {"concept": "b", "worked": "true"}, ""))
+    assert agent._execute(ToolCall("report", {"concept": "b", "worked": "false"}, "")).ok
+    _reportable(agent, "b")
+    assert agent._execute(ToolCall("report", {"concept": "b", "worked": "true"}, "")).ok
     assert [r["worked"] for r in read_reports(agent.registry.reports_path)] == [False, True]
+
+
+def test_duplicate_report_is_rejected_after_checkpoint_restore(agent):
+    _reportable(agent, "a")
+    call = ToolCall("report", {"concept": "a", "worked": True}, "")
+    assert agent._execute(call).ok
+    assert agent.reportable() == []
+    assert not agent._execute(call).ok
+    assert len(read_reports(agent.registry.reports_path)) == 1
+
+    restored = SteeringAgent(model=None, tokenizer=None, model_name="test/model",
+                             registry=StubRegistry(vectors_dir=agent.registry.vectors_dir))
+    restored.restore_state(agent.export_state())
+    duplicate = restored._execute(call)
+    assert not duplicate.ok and "already reported" in duplicate.message
+    assert len(read_reports(agent.registry.reports_path)) == 1
+
+    _reportable(restored, "a")
+    assert restored.reportable() == ["a"]
+    assert restored._execute(call).ok
+    assert len(read_reports(agent.registry.reports_path)) == 2
 
 
 def test_tool_messages_include_failures_and_degeneration():
@@ -319,7 +415,7 @@ def test_tool_messages_include_failures_and_degeneration():
 
 # --- reports ---
 
-def _steered_step(agent, monkeypatch, output):
+def _steered_step(agent, monkeypatch, output, **options):
     """Run step() with generation stubbed out (no model needed)."""
     class FakeInputs:
         input_ids = torch.zeros(1, 1)
@@ -327,7 +423,16 @@ def _steered_step(agent, monkeypatch, output):
     monkeypatch.setattr(agent, "_encode", lambda msgs: FakeInputs())
     monkeypatch.setattr(agent, "_build_steering_context", lambda prompt_len: nullcontext())
     stub_generation(agent, monkeypatch, lambda *args: output)
-    return agent.step([{"role": "user", "content": "hi"}])
+    return agent.step([{"role": "user", "content": "hi"}], **options)
+
+
+def test_recovery_pauses_a_modulo_tool_before_execution(agent, monkeypatch):
+    output = '{"name":"steer","arguments":{"concept":"a","strength":4}}'
+    blocked = _steered_step(agent, monkeypatch, output, blocked_tools={"steer"})
+    assert not blocked.tool_results[0].ok and "recovery" in blocked.tool_results[0].message
+    assert not agent.active
+    assert _steered_step(agent, monkeypatch, output).tool_results[0].ok
+    assert "a" in agent.active
 
 
 REPORT_A = '{"name": "report", "arguments": {"concept": "a", "worked": true, "notes": "more playful"}}'
@@ -349,6 +454,18 @@ def test_report_is_saved_with_steering_context(agent, monkeypatch):
     assert agent.reportable() == [] and "report on it" not in agent.status()
     assert r["session_id"] == agent.session_id
     assert len(r["vector_sha256"]) == 64
+
+
+def test_repeated_report_tool_call_does_not_append_another_report(agent, monkeypatch):
+    (agent.registry.vectors_dir / "a.pt").write_bytes(b"vector bytes")
+    agent.apply("a", 5.0)
+    _steered_step(agent, monkeypatch, "steered")
+    _steered_step(agent, monkeypatch, '{"name": "drop", "arguments": {"concept": "a"}}')
+    assert _steered_step(agent, monkeypatch, REPORT_A).tool_results[0].ok
+    repeated = _steered_step(agent, monkeypatch, REPORT_A)
+    assert not repeated.tool_results[0].ok
+    assert "already reported" in repeated.tool_results[0].message
+    assert len(read_reports(agent.registry.reports_path)) == 1
 
 
 def test_reports_wait_until_the_vector_has_stopped(agent, monkeypatch):
@@ -440,6 +557,39 @@ def test_harness_system_prompt_is_merged(agent):
     assert [m["role"] for m in full] == ["system", "user"]
     assert full[0]["content"].startswith("HARNESS RULES\n\n")
     assert "self-steering experiment" in full[0]["content"]
+
+
+
+def test_prompt_budget_keeps_default_steering_prompt_and_schemas(agent, monkeypatch):
+    rendered = []
+
+    class Inputs:
+        input_ids = torch.zeros(1, 12)
+
+        def to(self, _device):
+            return self
+
+    def render(_tokenizer, messages, tools=None):
+        rendered.append((messages[0]["content"], tools))
+        return "prompt"
+
+    agent.model = SimpleNamespace(device="cpu")
+    monkeypatch.setattr(A, "chat_prompt", render)
+    monkeypatch.setattr(A, "encode", lambda *args: Inputs())
+    stub_generation(agent, monkeypatch, lambda *args: "A new thought.")
+    messages = [{"role": "user", "content": "hi"}]
+    tools = [{"type": "function", "function": {"name": "search"}}]
+
+    result = agent.step(messages, tools=tools, prompt_budget=20)
+    assert result.prompt_tokens == 12
+    assert "self-steering experiment" in rendered[-1][0]
+    assert {t["function"]["name"] for t in rendered[-1][1]} >= {"search", "steer"}
+
+    agent.step(messages, tools=tools, steering_prompt=lambda status: f"Custom: {status}",
+               render_tool_schemas=False)
+    assert rendered[-1][0].startswith("Custom:") and rendered[-1][1] is None
+    agent.step(messages, tools=tools)
+    assert "self-steering experiment" in rendered[-1][0] and rendered[-1][1] is not None
 
 
 def test_degenerate_turn_regenerates_with_updated_prompt(agent, monkeypatch):
@@ -541,12 +691,45 @@ def test_step_logs_nll_and_system_prompt_on_steered_turns_only(agent, monkeypatc
     assert steered.degenerate_output is None  # no threshold set: NLL is only logged
 
 
+def test_harness_tools_do_not_hide_modulo_tools_in_chat_template(agent, monkeypatch):
+    seen = []
+    agent.model = SimpleNamespace(device="cpu")
+    monkeypatch.setattr(A, "chat_prompt", lambda _tok, _msgs, tools=None: seen.append(tools) or "")
+    monkeypatch.setattr(A, "encode", lambda *_args: None)
+    agent._step_tools = [{"type": "function", "function": {"name": "discord"}}]
+    agent._encode([{"role": "user", "content": "hi"}])
+    assert [tool["function"]["name"] for tool in seen[-1]] == [
+        "discord", "steer", "drop", "report", "create",
+    ]
+    agent._step_tools = None
+    agent._encode([{"role": "user", "content": "hi"}])
+    assert seen[-1] is None  # standalone Modulo keeps its existing chat template
+
+
+def test_steered_turn_can_skip_unused_nll_without_losing_repetition_guard(agent, monkeypatch):
+    class FakeInputs:
+        input_ids = torch.zeros(1, 1)
+
+    outputs = [COLLAPSED[0], "Back to normal."]
+    agent.measure_unsteered_nll = False
+    monkeypatch.setattr(agent, "_encode", lambda msgs: FakeInputs())
+    monkeypatch.setattr(agent, "_build_steering_context", lambda prompt_len: nullcontext())
+    stub_generation(agent, monkeypatch, lambda *args: outputs.pop(0))
+    monkeypatch.setattr(agent, "unsteered_nll", lambda *args: pytest.fail("unused NLL was measured"))
+    agent.apply("a", 5.0)
+    result = agent.step([{"role": "user", "content": "hi"}])
+    assert result.unsteered_nll is None
+    assert result.degenerate_reason == "repetition"
+    assert result.raw_output == "Back to normal."
+
+
 def test_nll_threshold_counts_as_degenerate(agent, monkeypatch):
     class FakeInputs:
         input_ids = torch.zeros(1, 1)
 
     outputs = ["Colour sideways the of inward eleven.", "Back to normal."]
     agent.nll_threshold = 4.0
+    agent.measure_unsteered_nll = False  # a threshold still forces measurement
     monkeypatch.setattr(agent, "_encode", lambda msgs: FakeInputs())
     monkeypatch.setattr(agent, "_build_steering_context", lambda prompt_len: nullcontext())
     stub_generation(agent, monkeypatch, lambda *a: outputs.pop(0), nll=5.2)
@@ -626,7 +809,7 @@ def test_create_makes_a_session_only_vector(creator, tmp_path):
     assert creator._calls[0][3]["batch_size"] and creator._calls[0][3]["return_halves"]
     entry = creator.registry.get("wonder")
     assert entry.layer == 4 and (tmp_path / entry.file).exists() and entry.safe_strength_max == 10
-    assert "wonder: [Made by you this session] Toward: You are full of wonder." in creator.build_system_prompt()
+    assert "wonder: [Made by you; unverified] Toward: You are full of wonder." in creator.build_system_prompt()
     assert creator.apply("wonder", 6)[0] and creator.created["wonder"]["split_half"] == 0.85
     creator.registry.registry_path = tmp_path / "registry.yaml"
     creator.registry.save()
@@ -649,6 +832,30 @@ def test_create_rejects_bad_requests(creator):
     creator.apply("v0", 3)
     assert "Drop it" in create(concept="v0", more="x3", less="y3").message
     assert not creator._calls[-1][0] == "x3"
+
+
+def test_created_slots_rotate_without_evicting_active_vectors(creator, tmp_path):
+    creator.rotate_created = True
+    for i in range(6):
+        assert creator.create(f"v{i}", "toward", "away")[0]
+    first_file = creator.registry.get("v1").file
+    assert creator.apply("v0", 4)[0]
+    ok, message = creator.create("v6", "toward", "away")
+    assert ok and "Retired 'v1'" in message
+    assert "v1" not in creator.created and creator.registry.get("v1") is None
+    assert "v0" in creator.active and creator.registry.get("v0") is not None
+    assert len(creator.created) == 6 and (tmp_path / first_file).exists()
+    state = creator.export_state()
+    restored = SteeringAgent(_FakeModel(), None, model_name="test/model", rotate_created=True,
+                             registry=StubRegistry(vectors_dir=tmp_path))
+    restored.restore_state(state)
+    assert "v6" in restored.created and "v1" not in restored.created
+    assert "v0" in restored.active
+    for i in range(7, 12):
+        assert restored.create(f"v{i}", "toward", "away")[0]
+    assert len(restored.created) == 6
+    assert restored.create("v12", "toward", "away")[0]
+    assert len(restored.created) == 6
 
 
 def test_names_with_hyphens_and_punctuation_are_normalized(creator):

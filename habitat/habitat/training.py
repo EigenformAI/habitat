@@ -50,11 +50,14 @@ def pick(stores: dict[str, Path], after: Optional[str], now: Optional[datetime] 
     return [n for n in names if due(stores[n], now)]
 
 
-def run_worker(afterlife_bin: Path, store_root: Path) -> dict[str, Any]:
+def run_worker(afterlife_bin: Path, store_root: Path, gpu: Optional[int] = None) -> dict[str, Any]:
     """Run `afterlife worker` once on one store (blocking). Afterlife's own max_run_minutes is the watchdog."""
     cmd = [str(afterlife_bin), "--json", "--home", str(store_root), "worker"]
     log.info("training: %s", " ".join(cmd))
     env = {**os.environ, "AFTERLIFE_HOME": str(store_root)}
+    if gpu is not None:
+        env["CUDA_DEVICE_ORDER"] = "PCI_BUS_ID"
+        env["CUDA_VISIBLE_DEVICES"] = str(gpu)
     proc = subprocess.run(cmd, capture_output=True, text=True, env=env)
     try:
         result = json.loads(proc.stdout.strip().splitlines()[-1])

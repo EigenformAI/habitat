@@ -60,6 +60,28 @@ def test_new_run_replaces_old_adapter(host, tmp_path):
         assert set(m.peft_config) == {"ash__run2"}
 
 
+def test_model_switch_unloads_adapters_and_tokenizer(tmp_path):
+    loaded = []
+
+    def loader(name):
+        loaded.append(name)
+        return tiny(), f"tokenizer:{name}"
+
+    host = ModelHost("stock", loader_factory=loader)
+    adapter = make_adapter(tmp_path / "stock-adapter", 1)
+    with host.adapter("ash", "old", adapter):
+        pass
+    assert host._adapters
+    host.select_model("llama")
+    assert not host.loaded and host.tokenizer is None and not host._adapters
+    with host.adapter("birch", None, None):
+        assert host.tokenizer == "tokenizer:llama"
+    host.select_model("stock")
+    with host.adapter("ash", None, None):
+        assert not host._adapters
+    assert loaded == ["stock", "llama", "stock"]
+
+
 def test_training_unloads_and_next_job_reloads(host):
     broker = Broker(host)
     states = []

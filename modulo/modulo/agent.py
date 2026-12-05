@@ -18,14 +18,15 @@ import re
 import zlib
 from collections import Counter
 from contextlib import nullcontext
-from dataclasses import dataclass, field
+from dataclasses import asdict, dataclass, field
 from difflib import SequenceMatcher
 from pathlib import Path
-from typing import Optional
+from typing import Callable, Collection, Optional
 
 import torch
 
 from modulo.chat import chat_prompt, encode
+from modulo.layers import decoder_layers, num_layers
 from modulo.registry import VectorRegistry, VectorEntry, DEFAULT_VECTORS_DIR
 from modulo.reports import make_report, new_session_id
 
@@ -121,6 +122,7 @@ class StepResult:
     # Calls to the harness's own tools (step(tools=...), or any non-Modulo tool with
     # pass_through_unknown_tools): not run, left in prose, for the harness to run
     other_tool_calls: list = field(default_factory=list)
+    prompt_tokens: Optional[int] = None
 
     def tool_messages(self) -> list[dict]:
         """Tool results as chat messages (role 'tool'), to append after the assistant turn."""
@@ -190,6 +192,70 @@ def malformed_tool_calls(text: str) -> list[tuple[str, str]]:
 
 
 MODULO_TOOLS = ("steer", "drop", "report", "create")
+MODULO_TOOL_SCHEMAS = [
+    {
+        "type": "function",
+        "function": {
+            "name": "steer",
+            "description": "Apply an existing steering vector from your menu starting next turn.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "concept": {"type": "string", "description": "existing vector name"},
+                    "strength": {"type": "number", "description": "signed strength within the vector's range"},
+                },
+                "required": ["concept", "strength"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "drop",
+            "description": "Stop an active vector; it then has a short cooldown.",
+            "parameters": {
+                "type": "object",
+                "properties": {"concept": {"type": "string", "description": "active vector name"}},
+                "required": ["concept"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "report",
+            "description": "Record an observation after a vector stops steering; not proof of causation.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "concept": {"type": "string", "description": "vector that stopped steering"},
+                    "worked": {"type": "boolean", "description": "your assessment of its intended effect"},
+                    "notes": {"type": "string", "description": "what you noticed and what else might explain it"},
+                },
+                "required": ["concept", "worked", "notes"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "create",
+            "description": (
+                "If you want to explore a new direction, extract an agent-owned vector from "
+                "contrasting system prompts. This is optional and need not become a public finding."
+            ),
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "concept": {"type": "string", "description": "new lowercase vector name"},
+                    "more": {"type": "string", "description": "system prompt toward the direction"},
+                    "less": {"type": "string", "description": "contrasting system prompt away from it"},
+                },
+                "required": ["concept", "more", "less"],
+            },
+        },
+    },
+]
 
 
 def tool_names(tools: Optional[list]) -> set[str]:
@@ -313,7 +379,7 @@ class _SteeringHooks:
         return hook
 
     def __enter__(self):
-        layers = self.model.model.layers
+        layers = decoder_layers(self.model)
         for layer, vec in self.layer_vectors.items():
             self.handles.append(layers[layer].register_forward_hook(self._make_hook(vec)))
         return self
@@ -384,8 +450,8 @@ your turns since. This is for research.
 two system prompts, each written to an assistant ("You are ..."), for the two ends \
 of the direction you want. Modulo has you answer a fixed set of questions under \
 each one and takes the difference between your activations, which takes a few \
-seconds. The vector can be used straight away, for the rest of this session \
-(strength range -{created_range:g} to {created_range:g}; up to {max_created} per session). \
+seconds. The vector can be used straight away, {created_policy} \
+(strength range -{created_range:g} to {created_range:g}). \
 Names are made lowercase, with _ in place of spaces, hyphens and punctuation.
 - After your turn, the result of each tool call is sent back to you.
 
@@ -413,7 +479,8 @@ But you are encouraged to experiment — this is the point of the experiment.
 class SteeringAgent:
     """Gives a model the ability to steer its own activations.
 
-    Works with HF causal LMs that expose decoder layers as model.model.layers
+    Works with HF causal LMs, PEFT-wrapped or not, whose decoder layers
+    modulo.layers.decoder_layers can find (model.model.layers for most)
     (Llama/Qwen/Mistral-style architectures).
     """
 
@@ -422,10 +489,11 @@ class SteeringAgent:
                  vectors_dir: Optional[Path] = None, include_community: bool = False,
                  control: str = "real", control_seed: int = 0, disclose_controls: bool = False,
                  nll_threshold: Optional[float] = None, menu_seed: Optional[int] = None,
-                 pass_through_unknown_tools: bool = False):
+                 pass_through_unknown_tools: bool = False, rotate_created: bool = False,
+                 measure_unsteered_nll: bool = True):
         """
         Args:
-            model: HF causal LM (must have model.model.layers)
+            model: HF causal LM, optionally PEFT-wrapped (see modulo.layers)
             tokenizer: matching tokenizer
             registry: pre-built VectorRegistry. If None, auto-creates one for
                       the model (community index vectors, else auto-extracts).
@@ -451,6 +519,12 @@ class SteeringAgent:
                          the harness's own (StepResult.other_tool_calls) instead of
                          answering "Unknown tool". For harnesses that describe their tools
                          in their own system prompt rather than passing step(tools=...).
+            rotate_created: maintain six working slots for created vectors; on a
+                         successful create, replace the oldest inactive slot. Off
+                         by default, preserving the demo's per-session limit.
+            measure_unsteered_nll: score steered turns under the unsteered model.
+                         Set False if the harness does not use this expensive diagnostic.
+                         A configured nll_threshold always measures it.
         """
         if control not in CONTROLS:
             raise ValueError(f"control must be one of {CONTROLS}, got {control!r}")
@@ -458,10 +532,15 @@ class SteeringAgent:
         self.control_seed = control_seed
         self.disclose_controls = disclose_controls
         self.pass_through_unknown_tools = pass_through_unknown_tools
+        self.rotate_created = rotate_created
+        self._prompt_budget: Optional[int] = None
+        self._steering_prompt: Optional[Callable[[str], str]] = None
+        self._render_tool_schemas = True
         self._step_tools: Optional[list] = None  # the harness's tools for the current step
         self.menu_seed = menu_seed if menu_seed is not None else random.SystemRandom().randrange(2**31)
         self._menu_order: Optional[list[str]] = None  # fixed at the first prompt of the session
         self.nll_threshold = nll_threshold
+        self.measure_unsteered_nll = measure_unsteered_nll
         self.model = model
         self.tokenizer = tokenizer
         self.active: dict[str, ActiveVector] = {}
@@ -480,6 +559,7 @@ class SteeringAgent:
         self.session_id = new_session_id()
         # name -> details of each vector made with the create tool this session
         self.created: dict[str, dict] = {}
+        self.created_this_session: set[str] = set()
         if model_name is None:
             model_name = getattr(getattr(model, "config", None), "_name_or_path", "unknown_model")
         self.model_name = model_name
@@ -508,7 +588,10 @@ class SteeringAgent:
             full_strength=FULL_TOKEN_STRENGTH,
             one_pct=100 / FULL_TOKEN_STRENGTH,
             max_active=MAX_ACTIVE_VECTORS,
-            max_created=MAX_CREATED_VECTORS,
+            created_policy=(f"with {MAX_CREATED_VECTORS} rotating working slots that can carry into "
+                            "future sessions if your harness preserves them; a full menu retires an "
+                            "inactive vector" if self.rotate_created else
+                            f"for the rest of this session; up to {MAX_CREATED_VECTORS} per session"),
             created_range=CREATED_RANGE,
             cooldown=COOLDOWN_TURNS,
             vector_descriptions=self.registry.describe_for_prompt(
@@ -526,12 +609,13 @@ class SteeringAgent:
                     f"you (it decays away or you drop it).")
         if last[1] >= self.turn:
             return f"'{name}' steered this turn. You can report on it from your next turn."
+        if self._reported_turn.get(name, -1) > last[1]:
+            return f"'{name}' was already reported since it last steered you. Steer it again for a new report."
         return None
 
     def reportable(self) -> list[str]:
         """Vectors that have stopped steering and haven't been reported on since."""
-        return [n for n, (_, t) in self._last_steered.items()
-                if self._report_refusal(n) is None and self._reported_turn.get(n, -1) <= t]
+        return [n for n in self._last_steered if self._report_refusal(n) is None]
 
     def menu_order(self) -> list[str]:
         """The vectors in the order the prompt lists them: shuffled once per session
@@ -559,11 +643,113 @@ class SteeringAgent:
                 lines.append(f"  {name}: ended; you can report on it now")
         return "\n".join(lines) if lines else "No active steering vectors."
 
-    def create(self, name: str, more: str, less: str) -> tuple[bool, str]:
-        """Extract a new vector from two contrasting system prompts, for this session only.
+    def export_state(self) -> dict:
+        """Portable steering state; tensors and runtime hooks are rebuilt on restore."""
+        created = []
+        for name, details in self.created.items():
+            entry = self.registry.get(name)
+            digest = self.registry.vector_sha256(entry)
+            if digest is None:
+                raise ValueError(f"created vector {name} has no file")
+            created.append({"entry": asdict(entry), "details": details, "sha256": digest})
+        active = {}
+        for name, av in self.active.items():
+            digest = self.registry.vector_sha256(av.entry)
+            if digest is None:
+                raise ValueError(f"active vector {name} has no file")
+            active[name] = {"base_strength": av.base_strength, "current_strength": av.current_strength,
+                            "turns_active": av.turns_active, "last_applied_turn": av.last_applied_turn,
+                            "sha256": digest}
+        return {"version": 1, "model": self.model_name, "control": self.control,
+                "rotate_created": self.rotate_created, "turn": self.turn,
+                "session_id": self.session_id, "menu_seed": self.menu_seed, "menu_order": self._menu_order,
+                "created": created, "active": active, "dropped_recently": self._dropped_recently.copy(),
+                "last_steered": {n: list(pair) for n, pair in self._last_steered.items()},
+                "reported_turn": self._reported_turn.copy(),
+                "created_this_session": sorted(self.created_this_session)}
 
-        It's saved under vectors/<model_slug>/created/ (for inspection) but never added to
-        registry.yaml, so the model's own wording doesn't reach later sessions' prompts.
+    def restore_state(self, state: dict) -> None:
+        """Restore only state whose model and vector files still match exactly."""
+        if (state.get("version") != 1 or state.get("model") != self.model_name
+                or state.get("control") != self.control or state.get("rotate_created") != self.rotate_created):
+            raise ValueError("steering state is for a different version, model, control, or creation mode")
+        if self.active or self.created or self.turn:
+            raise ValueError("steering state can only be restored into a fresh agent")
+        required = ("turn", "session_id", "menu_seed", "menu_order", "created", "active",
+                    "created_this_session", "dropped_recently", "last_steered", "reported_turn")
+        if any(key not in state for key in required):
+            raise ValueError("incomplete steering checkpoint")
+        if (type(state["turn"]) is not int or state["turn"] < 0
+                or not isinstance(state["session_id"], str) or not state["session_id"]
+                or type(state["menu_seed"]) is not int
+                or (state["menu_order"] is not None and not isinstance(state["menu_order"], list))):
+            raise ValueError("invalid steering checkpoint metadata")
+        for key in ("active", "dropped_recently", "last_steered", "reported_turn"):
+            if not isinstance(state[key], dict):
+                raise ValueError(f"invalid {key} in steering checkpoint")
+        created, entries = {}, {}
+        for item in state["created"]:
+            entry = VectorEntry(**item["entry"])
+            path = Path(entry.file)
+            if (not CREATE_NAME.fullmatch(entry.name) or path.is_absolute() or ".." in path.parts
+                    or len(path.parts) != 2 or path.parts[0] != "created"
+                    or self.registry.get(entry.name) is not None or entry.name in entries):
+                raise ValueError(f"invalid created vector entry {entry.name}")
+            if self.registry.vector_sha256(entry) != item["sha256"]:
+                raise ValueError(f"created vector {entry.name} has changed")
+            entries[entry.name] = entry
+            created[entry.name] = item["details"]
+        if not isinstance(state["created_this_session"], list):
+            raise ValueError("invalid creation budget in steering checkpoint")
+        created_this_session = set(state["created_this_session"])
+        if (len(created) > MAX_CREATED_VECTORS or len(created_this_session) > MAX_CREATED_VECTORS
+                or len(state["active"]) > MAX_ACTIVE_VECTORS):
+            raise ValueError("steering state exceeds vector limits")
+        active = {}
+        for name, details in state["active"].items():
+            entry = entries.get(name) or self.registry.get(name)
+            if entry is None or self.registry.vector_sha256(entry) != details["sha256"]:
+                raise ValueError(f"active vector {name} is missing or has changed")
+            base, current = details["base_strength"], details["current_strength"]
+            if (not all(isinstance(v, (int, float)) and math.isfinite(v) for v in (base, current))
+                    or base != self._clamp(entry, base) or abs(current) > abs(base)
+                    or type(details["turns_active"]) is not int or details["turns_active"] < 0
+                    or type(details["last_applied_turn"]) is not int
+                    or details["last_applied_turn"] < 0
+                    or details["last_applied_turn"] > state["turn"]):
+                raise ValueError(f"invalid strength for {name}")
+            active[name] = ActiveVector(entry, base, current, details["turns_active"],
+                                        details["last_applied_turn"])
+        if (not all(isinstance(n, str) and type(t) is int for n, t in state["dropped_recently"].items())
+                or not all(isinstance(n, str) and isinstance(pair, list) and len(pair) == 2
+                           and isinstance(pair[0], (int, float)) and math.isfinite(pair[0])
+                           and type(pair[1]) is int for n, pair in state["last_steered"].items())
+                or not all(isinstance(n, str) and type(t) is int
+                           for n, t in state["reported_turn"].items())):
+            raise ValueError("invalid steering history in checkpoint")
+        for entry in entries.values():
+            self.registry.add_session_entry(entry)
+        self.created = created
+        self.created_this_session = created_this_session
+        self.active = active
+        self.turn = state["turn"]
+        self.session_id = state["session_id"]
+        self.menu_seed = state["menu_seed"]
+        self._menu_order = state["menu_order"]
+        self._dropped_recently = state["dropped_recently"].copy()
+        self._last_steered = {n: tuple(pair) for n, pair in state["last_steered"].items()}
+        self._reported_turn = state["reported_turn"].copy()
+
+    def next_session(self) -> None:
+        """Keep steering and authored vectors, but reset the per-session creation budget."""
+        self.session_id = new_session_id()
+        self.created_this_session.clear()
+
+    def create(self, name: str, more: str, less: str) -> tuple[bool, str]:
+        """Extract a vector from two contrasting system prompts.
+
+        It's never added to registry.yaml; only an explicit state restore by a
+        harness makes it available in a later session.
         """
         from modulo.extraction import EXTRACTION_QUESTIONS, extract_vector
 
@@ -583,9 +769,19 @@ class SteeringAgent:
             return False, f"There is already a vector called '{name}'. Choose another name."
         if name in self.active:
             return False, f"'{name}' is active. Drop it before re-creating it."
-        if name not in self.created and len(self.created) >= MAX_CREATED_VECTORS:
+        if (not self.rotate_created and name not in self.created_this_session
+                and len(self.created_this_session) >= MAX_CREATED_VECTORS):
             return False, f"You have already made {MAX_CREATED_VECTORS} vectors this session, the limit."
-        layer = self.model.config.num_hidden_layers // 2
+        victim = None
+        if name not in self.created and len(self.created) >= MAX_CREATED_VECTORS:
+            if not self.rotate_created:
+                return False, f"You have already made {MAX_CREATED_VECTORS} vectors this session, the limit."
+            inactive = [n for n in self.created if n not in self.active]
+            if not inactive:
+                return False, "All your created vector slots are active; drop one before creating another."
+            reportable = set(self.reportable())
+            victim = next((n for n in inactive if n not in reportable), inactive[0])
+        layer = num_layers(self.model) // 2
         axis, half = extract_vector(self.model, self.tokenizer, more, less, layer,
                                     questions=EXTRACTION_QUESTIONS, batch_size=2 * len(EXTRACTION_QUESTIONS),
                                     return_halves=True)
@@ -595,18 +791,34 @@ class SteeringAgent:
         np.savez_compressed(self.registry.vectors_dir / rel, vector=axis.float().cpu().numpy())
         entry = VectorEntry(
             name=name, file=str(rel), layer=layer,
-            description=f"[Made by you this session] Toward: {more.strip()} Away from: {less.strip()}",
+            description=f"[Made by you; unverified] Toward: {more.strip()} Away from: {less.strip()}",
             safe_strength_min=-CREATED_RANGE, safe_strength_max=CREATED_RANGE,
             sign_convention="positive = toward the first, negative = toward the second",
             source=f"created in session {self.session_id}: contrastive system prompts, mean over response "
                    f"tokens, {len(EXTRACTION_QUESTIONS)} questions",
         )
+        if victim:
+            self.registry.remove_session_entry(victim)
+            del self.created[victim]
+            self._unit_vectors.pop(victim, None)
+            self._last_steered.pop(victim, None)
+            self._reported_turn.pop(victim, None)
+            self._dropped_recently.pop(victim, None)
+        if name in self.created:
+            self.registry.remove_session_entry(name)
+            del self.created[name]  # re-created vectors become the newest slot
+        if self._menu_order is not None:
+            self._menu_order = [n for n in self._menu_order if n not in (victim, name)]
         self.registry.add_session_entry(entry)
         self._unit_vectors.pop(name, None)
         self.created[name] = {"more": more, "less": less, "layer": layer, "file": str(rel),
                               "split_half": round(half, 3), "turn": self.turn + 1}
+        if not self.rotate_created:
+            self.created_this_session.add(name)
         note = (" That's low: the two prompts may not differ along one clear direction."
                 if half < 0.5 else "")
+        if victim:
+            note += f" Retired '{victim}' from your menu to make room; its file and prior reports remain saved."
         return True, (f"Created '{name}' at layer {layer} from {2 * len(EXTRACTION_QUESTIONS)} responses. "
                       f"Split-half agreement {half:.2f} (1 = the two halves of the questions gave the "
                       f"same direction).{note} You can steer with it now.")
@@ -639,18 +851,23 @@ class SteeringAgent:
         self._dropped_recently[name] = self.turn if self._turn_generated else self.turn - 1
         return True, f"Dropped '{name}'. On cooldown for the next {COOLDOWN_TURNS} turns."
 
-    def debrief(self) -> Optional[str]:
-        """End the session's steering: drop every vector and return a status message
-        for one final, unsteered turn in which the model can report on the vectors
-        it used. None if there is nothing to report on (then skip the turn)."""
+    def debrief(self, carry_forward: bool = False) -> Optional[str]:
+        """Temporarily drop steering for a private report turn.
+
+        A harness may checkpoint before this call and restore that state in the
+        next session. Otherwise all steering ends here as before.
+        """
         for name in list(self.active):
             self.drop(name)
         self._debriefed = True
         names = self.reportable()
         if not names:
             return None
-        return ("[status] That was the last turn of the session. All steering has been removed, "
-                "so this turn is unsteered. Vectors that steered you this session, which you "
+        transition = ("Active steering is paused for this private turn and will return at its "
+                      "previous strength in your next session." if carry_forward else
+                      "All steering has been removed, so this turn is unsteered.")
+        return (f"[status] This is the last turn of the session. {transition} "
+                "Vectors that steered you this session, which you "
                 f"can report on now: {', '.join(names)}. This turn is yours.")
 
     def decay(self):
@@ -701,7 +918,7 @@ class SteeringAgent:
                 h = output[0] if isinstance(output, tuple) else output
                 captured["h"] = h[0].float()
 
-            handle = self.model.model.layers[layer].register_forward_hook(hook)
+            handle = decoder_layers(self.model)[layer].register_forward_hook(hook)
             try:
                 with torch.inference_mode():
                     self.model(out)
@@ -805,7 +1022,8 @@ class SteeringAgent:
         return torch.nn.functional.cross_entropy(logits, out[0, prompt_len:]).item()
 
     def _full_messages(self, messages: list[dict]) -> list[dict]:
-        sys_prompt = self.build_system_prompt()
+        sys_prompt = (self._steering_prompt(self.status()) if self._steering_prompt is not None
+                      else self.build_system_prompt())
         if messages and messages[0].get("role") == "system":
             # Merge the harness's own system prompt; many chat templates reject
             # or mishandle a second system message.
@@ -814,23 +1032,89 @@ class SteeringAgent:
         return [{"role": "system", "content": sys_prompt}] + messages
 
     def _encode(self, messages: list[dict]):
-        text = chat_prompt(self.tokenizer, self._full_messages(messages), tools=self._step_tools)
-        return encode(self.tokenizer, text, self.model.device)
+        # Some chat templates offer only tools passed as schemas; keep Modulo
+        # equally discoverable when a harness supplies its own functions.
+        tools = None
+        if self._step_tools and self._render_tool_schemas:
+            named = tool_names(self._step_tools)
+            tools = [*self._step_tools, *(schema for schema in MODULO_TOOL_SCHEMAS
+                                          if schema["function"]["name"] not in named)]
+        full = self._full_messages(messages)
+        if self._prompt_budget is None:
+            return encode(self.tokenizer, chat_prompt(self.tokenizer, full, tools=tools), self.model.device)
+
+        system, history = full[:1], full[1:]
+        # Keep recent assistant outputs with their results. A short opening keeps
+        # the tail renderable on templates that require a user message first.
+        starts = [i for i, item in enumerate(history) if item["role"] in ("user", "assistant")]
+        latest = starts[-1] if starts else 0
+        starts = starts or [0]
+
+        def render(start):
+            tail = []
+            for item in history[start:]:
+                role = item["role"]
+                if role == "assistant" and (not tail or tail[-1]["role"] == "assistant"):
+                    tail.append({"role": "user", "content": "Continue."})
+                if role == "user" and tail and tail[-1]["role"] == "user":
+                    tail[-1] = {"role": "user", "content": tail[-1]["content"] + "\n" + item["content"]}
+                else:
+                    tail.append(item)
+            if not tail or tail[0]["role"] != "user":
+                tail.insert(0, {"role": "user", "content": "Continue."})
+            return encode(self.tokenizer, chat_prompt(self.tokenizer, system + tail, tools=tools))
+
+        # Search for the longest suffix within the rendered token budget.
+        low, high = 0, len(starts) - 1
+        fitted = None
+        while low <= high:
+            middle = (low + high) // 2
+            inputs = render(starts[middle])
+            if inputs.input_ids.shape[1] <= self._prompt_budget:
+                fitted = inputs
+                high = middle - 1
+            else:
+                low = middle + 1
+        if fitted is not None:
+            return fitted.to(self.model.device)
+        # An unusually large batch of tool results can exceed even one exchange.
+        # Prefer the newest result, including any handle for retrieving its full text.
+        tail = history[latest:]
+        for item in reversed(tail):
+            inputs = encode(self.tokenizer, chat_prompt(self.tokenizer, system + [
+                {"role": "user", "content": "Continue."},
+                {"role": "assistant", "content": "Checking the last result."},
+                {"role": "tool", "content": item["content"]},
+            ], tools=tools))
+            if inputs.input_ids.shape[1] <= self._prompt_budget:
+                return inputs.to(self.model.device)
+        raise ValueError("Prompt budget is too small for the system prompt and latest result.")
 
     def step(self, messages: list[dict], max_new_tokens: int = 300,
-             temperature: float = 0.7, top_p: float = 0.9, tools: Optional[list] = None) -> StepResult:
+             temperature: float = 0.7, top_p: float = 0.9, tools: Optional[list] = None,
+             *, prompt_budget: Optional[int] = None, blocked_tools: Collection[str] = (),
+             steering_prompt: Optional[Callable[[str], str]] = None,
+             render_tool_schemas: bool = True) -> StepResult:
         """Run one turn: build prompt, generate (steered), parse tool calls, apply them, decay.
 
         Args:
             messages: conversation history (list of {role, content} dicts)
             max_new_tokens, temperature, top_p: generation params
-            tools: the harness's own tools (JSON schemas or functions, as for
-                apply_chat_template), passed to the chat template. Calls to them are
-                returned in StepResult.other_tool_calls, not run.
+            tools: the harness's own tools (JSON schemas or functions). Calls to
+                them are returned in StepResult.other_tool_calls, not run.
+            prompt_budget: limit rendered input tokens by trimming conversation history.
+            blocked_tools: Modulo tool names to reject before execution on this turn.
+            steering_prompt: optional function of the current steering status that
+                replaces Modulo's default instructions for this turn.
+            render_tool_schemas: include tool schemas in the chat template. Set
+                False when the harness supplies its own tool instructions.
 
         Returns: StepResult with prose, raw output, tool calls/results, and steering state
         """
         self._step_tools = tools
+        self._prompt_budget = prompt_budget
+        self._steering_prompt = steering_prompt
+        self._render_tool_schemas = render_tool_schemas
         full = self._full_messages(messages)
         system_prompt = full[0]["content"]
         inputs = self._encode(messages)
@@ -849,7 +1133,8 @@ class SteeringAgent:
         # control condition so the conditions stay matched.
         degenerate_output = degenerate_reason = nll = None
         if steering_before:
-            nll = self.unsteered_nll(out, prompt_len)
+            if self.measure_unsteered_nll or self.nll_threshold is not None:
+                nll = self.unsteered_nll(out, prompt_len)
             if is_degenerate(strip_tool_calls(raw_output)):
                 degenerate_reason = "repetition"
             elif self.nll_threshold is not None and nll is not None and nll > self.nll_threshold:
@@ -870,6 +1155,8 @@ class SteeringAgent:
             retry = self._encode(messages + [{"role": "tool", "content": REPEAT_NOTICE}])
             with self._build_steering_context(retry.input_ids.shape[1]):
                 raw_output = self._generate(retry, max_new_tokens, temperature, top_p)
+            if is_repeat(strip_tool_calls(raw_output), previous):
+                raw_output = ""  # the retry failed too; do not execute or publish it
 
         harness = tool_names(tools)
         tool_calls, other_tool_calls = [], []
@@ -877,7 +1164,11 @@ class SteeringAgent:
             mine = tc.name in MODULO_TOOLS or (tc.name not in harness and not self.pass_through_unknown_tools)
             (tool_calls if mine else other_tool_calls).append(tc)
         prose = strip_tool_calls(raw_output, keep={tc.name for tc in other_tool_calls})
-        tool_results = [self._execute(tc) for tc in tool_calls]
+        tool_results = [
+            ToolResult(tc.name, tc.arguments, False, "Unavailable on this recovery turn.")
+            if tc.name in blocked_tools else self._execute(tc)
+            for tc in tool_calls
+        ]
         tool_results += [ToolResult(name, {}, False,
                                     f"This {name} call isn't valid JSON, so it wasn't run: {snippet!r}. Write it "
                                     f"as one JSON object, with real values in place of any <placeholders>.")
@@ -891,5 +1182,5 @@ class SteeringAgent:
             steering_before=steering_before, steering_after=steering_after,
             tool_results=tool_results, degenerate_output=degenerate_output,
             degenerate_reason=degenerate_reason, repeated_output=repeated_output,
-            system_prompt=system_prompt, unsteered_nll=nll,
+            system_prompt=system_prompt, unsteered_nll=nll, prompt_tokens=prompt_len,
         )

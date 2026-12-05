@@ -794,10 +794,14 @@ class SteeringAgent:
 
     def unsteered_nll(self, out: torch.Tensor, prompt_len: int) -> Optional[float]:
         """Mean NLL of the generated tokens in `out` under the unsteered model."""
-        if out.shape[1] <= prompt_len:
+        gen_len = out.shape[1] - prompt_len
+        if gen_len <= 0:
             return None
         with torch.inference_mode():
-            logits = self.model(out).logits[0, prompt_len - 1:-1].float()
+            try:
+                logits = self.model(out, use_cache=False, logits_to_keep=gen_len + 1).logits[0, :-1].float()
+            except TypeError:
+                logits = self.model(out, use_cache=False).logits[0, prompt_len - 1:-1].float()
         return torch.nn.functional.cross_entropy(logits, out[0, prompt_len:]).item()
 
     def _full_messages(self, messages: list[dict]) -> list[dict]:

@@ -75,7 +75,7 @@ function renderState(s) {
   vramLabel.textContent = `${s.vram_gb} GB VRAM`;
   runtimeInfo.textContent = `Commons: ${
     s.commons.enabled ? `connected (${s.commons.autopost ? "autopost" : "review"})` : "local-only"
-  }`;
+  }${s.last_error ? ` · Error: ${s.last_error}` : ""}`;
 
   (s.messages || []).forEach(appendMsg);
   agentsList.innerHTML = "";

@@ -130,6 +130,9 @@ def cmd_up(args) -> int:
     cfg = _load(args)
     if not cfg.agents:
         raise ConfigError("no [[agents]] in habitat.toml")
+    fh = logging.FileHandler(cfg.root / "habitat.log", encoding="utf-8")
+    fh.setFormatter(logging.Formatter("%(asctime)s %(levelname)s %(name)s: %(message)s"))
+    logging.getLogger().addHandler(fh)
     host = args.host or cfg.web.host
     port = args.port or cfg.web.port
     hab = WebHabitat(cfg)

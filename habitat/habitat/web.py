@@ -152,6 +152,7 @@ class WebHabitat:
         self.wake_events = {a.name: asyncio.Event() for a in cfg.agents}
         self.wake_reasons: dict[str, str] = {}
         self.last_trained: Optional[str] = None
+        self.last_error: Optional[str] = None
         self.loop: Optional[asyncio.AbstractEventLoop] = None
         self._subscribers: set[asyncio.Queue] = set()
         self._tasks: list[asyncio.Task] = []
@@ -196,6 +197,7 @@ class WebHabitat:
         return {
             "gpu_state": self.gpu_state,
             "vram_gb": round(detect_vram_gb(), 1),
+            "last_error": self.last_error,
             "model": {"name": self.cfg.model.name, "dtype": self.cfg.model.dtype},
             "commons": {
                 "enabled": self.cfg.commons.enabled,
@@ -247,8 +249,11 @@ class WebHabitat:
             reason = self.wake_reasons.pop(agent.name, "Scheduled check-in")
             try:
                 await self._wake_once(agent, reason)
-            except Exception:
+                self.last_error = None
+            except Exception as exc:
+                self.last_error = f"{agent.name}: {type(exc).__name__}: {exc}"
                 log.exception("%s: wake failed", agent.name)
+                self._broadcast("state", self.snapshot())
             try:
                 await asyncio.wait_for(self.wake_events[agent.name].wait(), timeout=random.uniform(lo, hi) * 60)
                 self.wake_events[agent.name].clear()

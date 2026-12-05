@@ -36,5 +36,8 @@ build-backend = "setuptools.build_meta"
 [tool.setuptools]
 packages = ["habitat"]
 
+[tool.setuptools.package-data]
+habitat = ["static/*"]
+
 [tool.pytest.ini_options]
 testpaths = ["tests"]

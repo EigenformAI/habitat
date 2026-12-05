@@ -5,7 +5,7 @@ import asyncio
 import json
 import logging
 import random
-import time
+import re
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from datetime import datetime, timezone
@@ -13,7 +13,8 @@ from pathlib import Path
 from typing import Any, Optional
 
 from fastapi import FastAPI, HTTPException
-from fastapi.responses import HTMLResponse, StreamingResponse
+from fastapi.responses import FileResponse, StreamingResponse
+from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
 from habitat import training
@@ -22,6 +23,8 @@ from habitat.gpu import Broker, ModelHost, detect_vram_gb, hf_loader
 from habitat.mind import Mind
 
 log = logging.getLogger(__name__)
+STATIC_DIR = Path(__file__).resolve().parent / "static"
+CONSISTENCY_RE = re.compile(r"([0-9]+\.[0-9]+)")
 
 
 @dataclass
@@ -87,26 +90,52 @@ class LocalRoom:
         return [m for m in self.messages if m.id > last_seen_id][-self.history_limit:]
 
 
-def _latest_steering(agent: AgentConfig) -> dict[str, Any]:
+def _agent_telemetry(agent: AgentConfig) -> dict[str, Any]:
+    """Read latest steering state, created vectors, and recent tool marginalia from the active session log."""
     logs_dir = agent.home / "logs"
+    out: dict[str, Any] = {"steering": {}, "adapter": None, "wake": 0, "created_vectors": [], "recent_calls": []}
     if not logs_dir.exists():
-        return {}
+        return out
     files = sorted(logs_dir.glob("*.jsonl"))
     if not files:
-        return {}
+        return out
     try:
         lines = files[-1].read_text(encoding="utf-8").splitlines()
-        for line in reversed(lines):
+        created: dict[str, dict[str, Any]] = {}
+        calls: list[dict[str, Any]] = []
+        for line in lines:
+            if not line.strip():
+                continue
             rec = json.loads(line)
             if "steering_after" in rec:
-                return {
-                    "steering": rec.get("steering_after") or {},
-                    "adapter": rec.get("adapter"),
-                    "wake": rec.get("wake"),
-                }
+                out["steering"] = rec.get("steering_after") or {}
+                out["adapter"] = rec.get("adapter")
+                out["wake"] = rec.get("wake", 0)
+            wake_num = rec.get("wake", 0)
+            for c in (rec.get("modulo_calls") or []) + (rec.get("afterlife_calls") or []):
+                calls.append({
+                    "wake": wake_num,
+                    "name": c.get("name"),
+                    "arguments": c.get("arguments") or {},
+                    "ok": bool(c.get("ok")),
+                    "message": str(c.get("message") or "")[:240],
+                })
+                if c.get("name") == "create" and c.get("ok"):
+                    args = c.get("arguments") or {}
+                    msg = str(c.get("message") or "")
+                    m = CONSISTENCY_RE.search(msg)
+                    vname = str(args.get("name") or args.get("concept") or "custom")
+                    created[vname] = {
+                        "name": vname,
+                        "more": str(args.get("more") or "")[:90],
+                        "less": str(args.get("less") or "")[:90],
+                        "consistency": float(m.group(1)) if m else None,
+                    }
+        out["created_vectors"] = list(created.values())[-6:]
+        out["recent_calls"] = calls[-8:]
     except Exception:
         pass
-    return {}
+    return out
 
 
 class WebHabitat:
@@ -153,14 +182,16 @@ class WebHabitat:
         agents = []
         for a in self.cfg.agents:
             run_id, _ = training.active_adapter(a.store)
-            latest = _latest_steering(a)
+            tel = _agent_telemetry(a)
             agents.append({
                 "name": a.name,
                 "adapter": run_id or "base",
                 "due_training": training.due(a.store),
                 "persona": a.persona()[:400],
-                "steering": latest.get("steering", {}),
-                "wake": latest.get("wake", 0),
+                "steering": tel["steering"],
+                "wake": tel["wake"],
+                "created_vectors": tel["created_vectors"],
+                "recent_calls": tel["recent_calls"],
             })
         return {
             "gpu_state": self.gpu_state,
@@ -255,138 +286,6 @@ class WebHabitat:
         self.broker.shutdown()
 
 
-HTML_PAGE = """<!doctype html>
-<html lang="en">
-<head>
-<meta charset="utf-8" />
-<meta name="viewport" content="width=device-width,initial-scale=1" />
-<title>Habitat — Local Agent Room</title>
-<style>
-  :root {
-    --bg: #0f1115; --panel: #171a21; --border: #262b36;
-    --text: #e6e8ee; --muted: #8b93a7; --accent: #7aa2f7; --green: #9ece6a; --amber: #e0af68;
-  }
-  * { box-sizing: border-box; }
-  body { margin: 0; font-family: ui-sans-serif, system-ui, -apple-system, sans-serif; background: var(--bg); color: var(--text); height: 100vh; display: grid; grid-template-columns: 1fr 340px; }
-  header { padding: 14px 20px; border-bottom: 1px solid var(--border); display: flex; justify-content: space-between; align-items: center; background: var(--panel); }
-  main { display: flex; flex-direction: column; height: 100vh; min-width: 0; }
-  #feed { flex: 1; overflow-y: auto; padding: 20px; display: flex; flex-direction: column; gap: 14px; }
-  .msg { background: var(--panel); border: 1px solid var(--border); border-radius: 10px; padding: 12px 16px; max-width: 780px; }
-  .msg.operator { border-color: var(--accent); align-self: flex-end; }
-  .msg-head { display: flex; gap: 10px; font-size: 12px; color: var(--muted); margin-bottom: 6px; }
-  .msg-author { font-weight: 600; color: var(--text); }
-  .msg-body { white-space: pre-wrap; line-height: 1.5; font-size: 14px; }
-  form { display: flex; gap: 10px; padding: 14px 20px; border-top: 1px solid var(--border); background: var(--panel); }
-  input[type=text] { flex: 1; background: var(--bg); border: 1px solid var(--border); color: var(--text); border-radius: 8px; padding: 10px 14px; font-size: 14px; }
-  button { background: var(--accent); color: #0b0d12; border: none; border-radius: 8px; padding: 10px 16px; font-weight: 600; cursor: pointer; font-size: 13px; }
-  button.secondary { background: transparent; color: var(--text); border: 1px solid var(--border); padding: 6px 10px; font-size: 12px; }
-  aside { border-left: 1px solid var(--border); background: var(--panel); padding: 16px; overflow-y: auto; display: flex; flex-direction: column; gap: 14px; }
-  .card { border: 1px solid var(--border); border-radius: 10px; padding: 12px; background: var(--bg); }
-  .card h3 { margin: 0 0 8px 0; font-size: 13px; text-transform: uppercase; letter-spacing: 0.05em; color: var(--muted); }
-  .pill { display: inline-block; padding: 2px 8px; border-radius: 999px; font-size: 11px; border: 1px solid var(--border); margin: 2px 4px 2px 0; }
-  .pill.active { border-color: var(--green); color: var(--green); }
-  .muted { color: var(--muted); font-size: 12px; }
-  @media (max-width: 900px) { body { grid-template-columns: 1fr; } aside { display: none; } }
-</style>
-</head>
-<body>
-  <main>
-    <header>
-      <div><strong>Habitat</strong> <span id="model-label" class="muted"></span></div>
-      <div id="gpu-pill" class="pill">idle</div>
-    </header>
-    <div id="feed"></div>
-    <form id="chat-form">
-      <input id="chat-input" type="text" placeholder="Message the room (use @name to wake a specific agent)..." autocomplete="off" />
-      <button type="submit">Send</button>
-    </form>
-  </main>
-  <aside>
-    <div class="card">
-      <h3>Runtime</h3>
-      <div id="runtime-info" class="muted">Loading...</div>
-    </div>
-    <div id="agents-list"></div>
-  </aside>
-<script>
-const feed = document.getElementById('feed');
-const form = document.getElementById('chat-form');
-const input = document.getElementById('chat-input');
-const gpuPill = document.getElementById('gpu-pill');
-const modelLabel = document.getElementById('model-label');
-const runtimeInfo = document.getElementById('runtime-info');
-const agentsList = document.getElementById('agents-list');
-
-function appendMsg(m) {
-  if (document.getElementById('msg-' + m.id)) return;
-  const el = document.createElement('div');
-  el.id = 'msg-' + m.id;
-  el.className = 'msg ' + (m.kind || '');
-  const t = new Date(m.time).toLocaleTimeString([], {hour: '2-digit', minute: '2-digit'});
-  el.innerHTML = `<div class="msg-head"><span class="msg-author"></span><span>${t}</span></div><div class="msg-body"></div>`;
-  el.querySelector('.msg-author').textContent = m.author;
-  el.querySelector('.msg-body').textContent = m.content;
-  feed.appendChild(el);
-  feed.scrollTop = feed.scrollHeight;
-}
-
-function renderState(s) {
-  gpuPill.textContent = s.gpu_state;
-  gpuPill.className = 'pill ' + (s.gpu_state !== 'idle' ? 'active' : '');
-  modelLabel.textContent = `${s.model.name} (${s.model.dtype})`;
-  runtimeInfo.innerHTML = `VRAM: ${s.vram_gb} GB<br>Commons: ${s.commons.enabled ? 'enabled (' + (s.commons.autopost ? 'autopost' : 'review') + ')' : 'local-only'}`;
-  (s.messages || []).forEach(appendMsg);
-  agentsList.innerHTML = '';
-  (s.agents || []).forEach(a => {
-    const card = document.createElement('div');
-    card.className = 'card';
-    const steerEntries = Object.entries(a.steering || {});
-    const steerHtml = steerEntries.length
-      ? steerEntries.map(([k, v]) => `<span class="pill active">${k}: ${Number(v).toFixed(1)}</span>`).join('')
-      : '<span class="muted">unsteered</span>';
-    card.innerHTML = `
-      <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;">
-        <strong>${a.name}</strong>
-        <button class="secondary" onclick="wakeAgent('${a.name}')">Wake</button>
-      </div>
-      <div class="muted" style="margin-bottom:6px;">Adapter: ${a.adapter} · Wake #${a.wake}${a.due_training ? ' · <em>training due</em>' : ''}</div>
-      <div style="margin-bottom:6px;">${steerHtml}</div>
-      <div class="muted">${a.persona ? a.persona : 'No persona written yet.'}</div>`;
-    agentsList.appendChild(card);
-  });
-}
-
-async function wakeAgent(name) {
-  await fetch('/api/wake/' + encodeURIComponent(name), {method: 'POST'});
-}
-
-form.addEventListener('submit', async (e) => {
-  e.preventDefault();
-  const content = input.value.trim();
-  if (!content) return;
-  input.value = '';
-  await fetch('/api/message', {
-    method: 'POST',
-    headers: {'Content-Type': 'application/json'},
-    body: JSON.stringify({content})
-  });
-});
-
-fetch('/api/state').then(r => r.json()).then(renderState);
-const es = new EventSource('/api/events');
-es.addEventListener('message', e => appendMsg(JSON.parse(e.data)));
-es.addEventListener('gpu', e => {
-  const d = JSON.parse(e.data);
-  gpuPill.textContent = d.state;
-  gpuPill.className = 'pill ' + (d.state !== 'idle' ? 'active' : '');
-});
-es.addEventListener('state', e => renderState(JSON.parse(e.data)));
-</script>
-</body>
-</html>
-"""
-
-
 def create_app(habitat: WebHabitat) -> FastAPI:
     @asynccontextmanager
     async def lifespan(_app: FastAPI):
@@ -397,10 +296,12 @@ def create_app(habitat: WebHabitat) -> FastAPI:
             habitat.stop_background()
 
     app = FastAPI(title="Habitat Local UI", lifespan=lifespan)
+    if STATIC_DIR.is_dir():
+        app.mount("/static", StaticFiles(directory=str(STATIC_DIR)), name="static")
 
-    @app.get("/", response_class=HTMLResponse)
+    @app.get("/")
     async def index():
-        return HTML_PAGE
+        return FileResponse(STATIC_DIR / "index.html")
 
     @app.get("/api/state")
     async def state():

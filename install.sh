@@ -30,8 +30,12 @@ uv pip install --python .venv-train/bin/python -e '../afterlife[train]'
 TV=$(.venv-train/bin/python -c "import importlib.metadata as m; print(m.version('torchvision').split('+')[0])")
 uv pip install --python .venv-train/bin/python --index-url "$TORCH_INDEX" --reinstall-package torchvision --no-deps "torchvision==$TV"
 
-echo "Initializing agents and auto-detecting GPU VRAM..."
-.venv/bin/habitat init --auto
+echo "Initializing agents and configuring model..."
+if [ -t 0 ]; then
+  .venv/bin/habitat init --interactive
+else
+  .venv/bin/habitat init --auto
+fi
 
 cat <<'EOF'
 

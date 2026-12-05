@@ -59,6 +59,36 @@ def recommend_profile(vram_gb: float) -> dict[str, Any]:
     }
 
 
+def discover_cached_models(hf_home: Optional[Path] = None) -> list[str]:
+    """Return HuggingFace repo IDs already cached with weight files in HF_HOME/hub."""
+    import os
+    root = Path(hf_home or os.environ.get("HF_HOME") or (Path.home() / ".cache" / "huggingface"))
+    hub = root / "hub"
+    if not hub.is_dir():
+        return []
+    found = []
+    for d in sorted(hub.glob("models--*")):
+        if not d.is_dir():
+            continue
+        snaps = d / "snapshots"
+        has_weights = any(snaps.glob("*/*.safetensors")) or any(snaps.glob("*/*.bin"))
+        if has_weights:
+            parts = d.name[len("models--"):].split("--", 1)
+            if len(parts) == 2:
+                found.append(f"{parts[0]}/{parts[1]}")
+    return found
+
+
+def infer_dtype(model_name: str, vram_gb: float) -> str:
+    """Pick a sensible dtype for a user-chosen model and GPU VRAM."""
+    low = model_name.lower()
+    if "awq" in low:
+        return "fp16"
+    if "bnb-4bit" in low or vram_gb < 20.0:
+        return "4bit"
+    return "bf16"
+
+
 def hf_loader(name: str, dtype: str = "bf16", device_map: str = "cuda"):
     """Load an HF causal LM and its tokenizer (the default ModelHost loader)."""
     import torch

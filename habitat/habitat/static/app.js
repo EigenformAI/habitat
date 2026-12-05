@@ -55,15 +55,18 @@ function updateGpuAndDiorama(gpuState, agents) {
     alembic.classList.toggle("is-training", String(gpuState).startsWith("training:"));
   }
 
-  (agents || []).slice(0, 2).forEach((a, idx) => {
+  const list = (agents || []).slice(0, 3);
+  for (let idx = 0; idx < 3; idx++) {
     const alcove = document.getElementById(`alcove-${idx}`);
     const label = document.getElementById(`alcove-label-${idx}`);
+    const a = list[idx];
+    if (!alcove) continue;
+    alcove.style.display = a ? "" : "none";
+    if (!a) continue;
     if (label) label.textContent = a.name.toUpperCase();
-    if (alcove) {
-      alcove.classList.toggle("is-thinking", gpuState === `thinking:${a.name}`);
-      alcove.classList.toggle("is-steered", Object.keys(a.steering || {}).length > 0);
-    }
-  });
+    alcove.classList.toggle("is-thinking", gpuState === `thinking:${a.name}`);
+    alcove.classList.toggle("is-steered", Object.keys(a.steering || {}).length > 0);
+  }
 }
 
 let lastAgents = [];

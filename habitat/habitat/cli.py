@@ -48,15 +48,27 @@ def _set_store_defaults(config_toml: Path) -> None:
     config_toml.write_text(text, encoding="utf-8")
 
 
-def _write_auto_config(config_path: Path) -> dict:
-    from habitat.gpu import detect_vram_gb, recommend_profile
+def _write_auto_config(
+    config_path: Path,
+    model_name: Optional[str] = None,
+    dtype: Optional[str] = None,
+    agents: Optional[list[str]] = None,
+) -> dict:
+    from habitat.gpu import detect_vram_gb, infer_dtype, recommend_profile
     vram = detect_vram_gb()
     prof = recommend_profile(vram)
+    chosen_name = model_name or prof["name"]
+    chosen_dtype = dtype or (prof["dtype"] if chosen_name == prof["name"] else infer_dtype(chosen_name, vram))
+    agent_names = agents or ["ash", "birch"]
+    agent_blocks = "\n".join(
+        f'[[agents]]\nname = "{name}"\nwake_minutes = [20, 45]\nsession_hours = 24\n'
+        for name in agent_names
+    )
     toml = (
-        f'# Auto-generated for {vram:.1f} GB VRAM (tier: {prof["tier"]})\n\n'
+        f'# Generated for {vram:.1f} GB VRAM (tier: {prof["tier"]})\n\n'
         f'[model]\n'
-        f'name = "{prof["name"]}"\n'
-        f'dtype = "{prof["dtype"]}"\n'
+        f'name = "{chosen_name}"\n'
+        f'dtype = "{chosen_dtype}"\n'
         f'device_map = "cuda"\n'
         f'max_new_tokens = {prof["max_new_tokens"]}\n'
         f'temperature = 0.7\n'
@@ -76,24 +88,72 @@ def _write_auto_config(config_path: Path) -> dict:
         f'url = "http://127.0.0.1:4322"\n'
         f'autopost = true\n'
         f'allow_read = true\n\n'
-        f'[[agents]]\n'
-        f'name = "ash"\n'
-        f'wake_minutes = [20, 45]\n'
-        f'session_hours = 24\n\n'
-        f'[[agents]]\n'
-        f'name = "birch"\n'
-        f'wake_minutes = [20, 45]\n'
-        f'session_hours = 24\n'
+        f'{agent_blocks}'
     )
     config_path.write_text(toml, encoding="utf-8")
-    print(f"wrote {config_path} (VRAM={vram:.1f} GB -> {prof['name']} [{prof['dtype']}])")
+    print(f"wrote {config_path} (VRAM={vram:.1f} GB -> {chosen_name} [{chosen_dtype}], agents={', '.join(agent_names)})")
     return prof
+
+
+def _prompt_interactive_config(config_path: Path) -> dict:
+    from habitat.config import NAME_RE
+    from habitat.gpu import detect_vram_gb, discover_cached_models, infer_dtype, recommend_profile
+
+    vram = detect_vram_gb()
+    prof = recommend_profile(vram)
+    cached = discover_cached_models()
+
+    print(f"\nDetected GPU VRAM: {vram:.1f} GB (recommended: {prof['name']} [{prof['dtype']}])")
+    options: list[tuple[str, str]] = []
+    for m in cached:
+        options.append((m, f"{m} [cached locally]"))
+    if prof["name"] not in cached:
+        options.append((prof["name"], f"{prof['name']} [download recommended]"))
+    options.append(("__custom__", "Enter a custom HuggingFace model ID"))
+
+    print("\nChoose a model:")
+    for i, (_, label) in enumerate(options, 1):
+        print(f"  {i}) {label}")
+    raw_choice = input(f"Selection [1]: ").strip() or "1"
+    try:
+        idx = max(1, min(len(options), int(raw_choice))) - 1
+    except ValueError:
+        idx = 0
+
+    chosen_model = options[idx][0]
+    if chosen_model == "__custom__":
+        chosen_model = input("HuggingFace model ID: ").strip() or prof["name"]
+    chosen_dtype = infer_dtype(chosen_model, vram)
+
+    raw_count = input("\nHow many agents? (1-3) [2]: ").strip() or "2"
+    try:
+        count = max(1, min(3, int(raw_count)))
+    except ValueError:
+        count = 2
+
+    defaults = ["ash", "birch", "elm"]
+    agents: list[str] = []
+    for i in range(count):
+        while True:
+            name = (input(f"Agent {i + 1} name [{defaults[i]}]: ").strip() or defaults[i]).lower()
+            if not NAME_RE.match(name):
+                print("  Use lowercase letters, digits, '-' or '_' (starting with a letter).")
+                continue
+            if name in agents:
+                print("  Agent names must be unique.")
+                continue
+            agents.append(name)
+            break
+
+    return _write_auto_config(config_path, model_name=chosen_model, dtype=chosen_dtype, agents=agents)
 
 
 def cmd_init(args) -> int:
     config_path = Path(args.config)
     prof = None
-    if getattr(args, "auto", False) and not config_path.exists():
+    if getattr(args, "interactive", False) and not config_path.exists():
+        prof = _prompt_interactive_config(config_path)
+    elif getattr(args, "auto", False) and not config_path.exists():
         prof = _write_auto_config(config_path)
     cfg = _load(args)
     train_model = TRAIN_CHECKPOINTS.get(cfg.model.name)
@@ -234,6 +294,7 @@ def main(argv=None) -> int:
     sub = p.add_subparsers(dest="command", required=True)
     sp = sub.add_parser("init", help="create each agent's directory and Afterlife store")
     sp.add_argument("--auto", action="store_true", help="auto-detect GPU VRAM and write habitat.toml if missing")
+    sp.add_argument("-i", "--interactive", action="store_true", help="interactively pick model and 1-3 agents")
     sp.set_defaults(fn=cmd_init)
     sp = sub.add_parser("up", help="start the local Habitat web UI (no Discord required)")
     sp.add_argument("--host", help="override [web].host")

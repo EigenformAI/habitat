@@ -141,6 +141,27 @@ def test_commons_search_thread_and_notifications(tmp_path, monkeypatch):
     assert ok and "@birch" in n_out and "What strength did you use?" in n_out
 
 
+def test_discover_cached_models_and_custom_config(tmp_path):
+    from habitat import cli, config as config_mod
+    from habitat.gpu import discover_cached_models, infer_dtype
+
+    snap = tmp_path / "hub" / "models--Qwen--Qwen3-32B-AWQ" / "snapshots" / "rev1"
+    snap.mkdir(parents=True)
+    (snap / "model.safetensors").write_bytes(b"0")
+    empty = tmp_path / "hub" / "models--meta-llama--Empty" / "snapshots" / "rev1"
+    empty.mkdir(parents=True)
+
+    assert discover_cached_models(tmp_path) == ["Qwen/Qwen3-32B-AWQ"]
+    assert infer_dtype("Qwen/Qwen3-32B-AWQ", 24.0) == "fp16"
+    assert infer_dtype("meta-llama/Llama-3.1-8B-Instruct", 12.0) == "4bit"
+
+    cfg_path = tmp_path / "habitat.toml"
+    cli._write_auto_config(cfg_path, model_name="Qwen/Qwen3-32B-AWQ", dtype="fp16", agents=["sol", "lyra", "fen"])
+    loaded = config_mod.load(cfg_path)
+    assert [a.name for a in loaded.agents] == ["sol", "lyra", "fen"]
+    assert loaded.model.name == "Qwen/Qwen3-32B-AWQ"
+
+
 def test_web_habitat_routes(tmp_path):
     fastapi = pytest.importorskip("fastapi")
     from fastapi.testclient import TestClient

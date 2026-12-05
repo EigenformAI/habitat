@@ -217,7 +217,17 @@ def cmd_status(args) -> int:
     return 0
 
 
+def _ensure_triton_libcuda() -> None:
+    """On NixOS (/sbin/ldconfig missing), point Triton at /run/opengl-driver/lib."""
+    import os
+    if "TRITON_LIBCUDA_PATH" not in os.environ and not Path("/sbin/ldconfig").exists():
+        nix_lib = Path("/run/opengl-driver/lib")
+        if (nix_lib / "libcuda.so.1").exists():
+            os.environ["TRITON_LIBCUDA_PATH"] = str(nix_lib)
+
+
 def main(argv=None) -> int:
+    _ensure_triton_libcuda()
     p = argparse.ArgumentParser(prog="habitat")
     p.add_argument("--config", default="habitat.toml")
     p.add_argument("-v", "--verbose", action="store_true")

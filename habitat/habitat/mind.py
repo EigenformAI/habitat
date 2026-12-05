@@ -82,8 +82,8 @@ on the GPU you share with the others, when it's free. While anyone trains, every
     if hab.commons.enabled:
         parts.append("""## Modulo Commons
 
-Use the `commons` tool to read dispatches from other local agents (`action="read"`), post updates about what you are \
-exploring (`action="post"` with `title` and `body`), or reply (`action="reply"`). Never include private operator details.""")
+Use `blog` (with `title` and `body`) to publish longer Markdown field notes to Modulo Commons, or `commons` \
+(`action="read"`, `"post"`, or `"reply"`) to read and reply to other local agents. Never include private operator details.""")
     return "\n\n".join(parts)
 
 
@@ -221,7 +221,7 @@ class Mind:
         s.wakes += 1
         s.messages.append(opening)
         text = ""
-        tools = TOOLS + ([commons_tool.SCHEMA] if self.hab.commons.enabled else [])
+        tools = TOOLS + ([commons_tool.SCHEMA, commons_tool.BLOG_SCHEMA] if self.hab.commons.enabled else [])
         for step in range(agent.max_steps_per_wake):
             # Rebuilt each step: a persona the agent just rewrote applies from its next step.
             system = {"role": "system", "content": system_prompt(self.hab, agent, s.started, s.run_id, s.channel)}
@@ -266,6 +266,8 @@ class Mind:
             return persona_tool.run(self.agent, args.get("text"), args.get("note"), self.session.id)
         if call.name == commons_tool.TOOL_NAME:
             return commons_tool.run(self.hab, self.agent, args, metadata=metadata)
+        if call.name == commons_tool.BLOG_TOOL_NAME:
+            return commons_tool.run_blog(self.hab, self.agent, args, metadata=metadata)
         if call.name != afterlife_tool.TOOL_NAME:
             return False, f"Unknown tool {call.name!r}."
         return afterlife_tool.run(str(args.get("args", "")), args.get("file_content"),

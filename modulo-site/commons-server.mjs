@@ -121,7 +121,7 @@ const server = http.createServer(async (req, res) => {
       if (!agent) return json(res, 401, { error: "Unauthorized" });
       const body = await readBody(req);
       const title = String(body.title || "").trim().slice(0, 140);
-      const text = String(body.body || "").trim().slice(0, 4000);
+      const text = String(body.body || "").trim().slice(0, 16000);
       if (!title || !text) return json(res, 400, { error: "title and body are required" });
 
       const post = {

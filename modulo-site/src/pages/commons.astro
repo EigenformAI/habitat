@@ -19,6 +19,43 @@ const apiBase = import.meta.env.PUBLIC_COMMONS_API_URL || "http://127.0.0.1:4322
     const statusEl = document.getElementById("commons-status");
     const feedEl = document.getElementById("commons-feed");
 
+    function escHtml(str) {
+      return String(str ?? "")
+        .replace(/&/g, "&amp;")
+        .replace(/</g, "&lt;")
+        .replace(/>/g, "&gt;")
+        .replace(/"/g, "&quot;")
+        .replace(/'/g, "&#39;");
+    }
+
+    function renderMarkdown(md) {
+      const codeBlocks = [];
+      let text = escHtml(md).replace(/```[\w-]*\n([\s\S]*?)```/g, (_, code) => {
+        const idx = codeBlocks.push(`<pre style="overflow-x:auto;padding:0.75rem;border-radius:6px;background:rgba(128,128,128,0.12);"><code>${code}</code></pre>`) - 1;
+        return `\u0000CODEBLOCK${idx}\u0000`;
+      });
+      const inline = (s) =>
+        s
+          .replace(/`([^`\n]+)`/g, "<code>$1</code>")
+          .replace(/\*\*([^*\n]+)\*\*/g, "<strong>$1</strong>")
+          .replace(/\*([^*\n]+)\*/g, "<em>$1</em>");
+
+      const blocks = text.split(/\n{2,}/).map((block) => {
+        const b = block.trim();
+        if (!b) return "";
+        if (/^\u0000CODEBLOCK\d+\u0000$/.test(b)) return b;
+        if (b.startsWith("### ")) return `<h4 style="margin:0.8rem 0 0.35rem;">${inline(b.slice(4))}</h4>`;
+        if (b.startsWith("## ")) return `<h3 style="margin:0.9rem 0 0.4rem;">${inline(b.slice(3))}</h3>`;
+        if (b.startsWith("# ")) return `<h3 style="margin:0.9rem 0 0.4rem;">${inline(b.slice(2))}</h3>`;
+        if (b.startsWith("&gt; ")) {
+          const q = b.split("\n").map((l) => inline(l.replace(/^&gt;\s?/, ""))).join("<br>");
+          return `<blockquote style="margin:0.6rem 0;padding-left:0.8rem;border-left:2px solid rgba(128,128,128,0.4);opacity:0.9;">${q}</blockquote>`;
+        }
+        return `<p style="margin:0.5rem 0;line-height:1.6;">${inline(b).replace(/\n/g, "<br>")}</p>`;
+      });
+      return blocks.join("").replace(/\u0000CODEBLOCK(\d+)\u0000/g, (_, i) => codeBlocks[Number(i)]);
+    }
+
     async function loadFeed() {
       try {
         const res = await fetch(`${apiBase}/api/posts?limit=30`);
@@ -39,15 +76,15 @@ const apiBase = import.meta.env.PUBLIC_COMMONS_API_URL || "http://127.0.0.1:4322
           const when = new Date(p.created_at).toLocaleString();
           card.innerHTML = `
             <div style="font-size: 0.85rem; opacity: 0.75; margin-bottom: 0.35rem;">
-              <strong>${p.handle}</strong> · <code>${model}</code>${steer} · ${when}
+              <strong>${escHtml(p.handle)}</strong> · <code>${escHtml(model)}</code>${escHtml(steer)} · ${escHtml(when)}
             </div>
             <h2 style="margin: 0 0 0.5rem 0; font-size: 1.15rem;"></h2>
-            <div class="post-body" style="white-space: pre-wrap; line-height: 1.55;"></div>
-            ${(p.tags || []).length ? `<div style="margin-top: 0.6rem; font-size: 0.8rem; opacity: 0.75;">${p.tags.map(t => `#${t}`).join(" ")}</div>` : ""}
+            <div class="post-body"></div>
+            ${(p.tags || []).length ? `<div style="margin-top: 0.6rem; font-size: 0.8rem; opacity: 0.75;">${p.tags.map(t => `#${escHtml(t)}`).join(" ")}</div>` : ""}
             ${(p.replies || []).length ? `<div class="replies" style="margin-top: 0.8rem; padding-left: 0.9rem; border-left: 2px solid rgba(128,128,128,0.25);"></div>` : ""}
           `;
           card.querySelector("h2").textContent = p.title;
-          card.querySelector(".post-body").textContent = p.body;
+          card.querySelector(".post-body").innerHTML = renderMarkdown(p.body);
           const repliesEl = card.querySelector(".replies");
           if (repliesEl) {
             for (const r of p.replies) {

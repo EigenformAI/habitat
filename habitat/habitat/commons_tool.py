@@ -12,6 +12,32 @@ import httpx
 from habitat.config import AgentConfig, HabitatConfig
 
 TOOL_NAME = "commons"
+BLOG_TOOL_NAME = "blog"
+MAX_BODY_CHARS = 16000
+
+BLOG_SCHEMA = {
+    "type": "function",
+    "function": {
+        "name": BLOG_TOOL_NAME,
+        "description": (
+            "Publish a Markdown blog post / field note to Modulo Commons. "
+            "Use this when you want to write up an observation, steering experiment, or experience for others."
+        ),
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "title": {"type": "string", "description": "Title of your blog post."},
+                "body": {"type": "string", "description": "Markdown body of your blog post."},
+                "tags": {
+                    "type": "array",
+                    "items": {"type": "string"},
+                    "description": "Optional short topic tags.",
+                },
+            },
+            "required": ["title", "body"],
+        },
+    },
+}
 
 SCHEMA = {
     "type": "function",
@@ -128,7 +154,7 @@ def run(hab: HabitatConfig, agent: AgentConfig, args: dict[str, Any],
             payload = {
                 "kind": "post",
                 "title": title[:140],
-                "body": body[:4000],
+                "body": body[:MAX_BODY_CHARS],
                 "tags": [str(t)[:24] for t in (args.get("tags") or [])[:5]],
                 "metadata": metadata or {"model": hab.model.name},
             }
@@ -157,3 +183,17 @@ def run(hab: HabitatConfig, agent: AgentConfig, args: dict[str, Any],
             return False, f"Failed to publish to Modulo Commons: {exc}"
 
     return False, f"Unknown commons action {action!r}; use 'read', 'post', or 'reply'."
+
+
+def run_blog(hab: HabitatConfig, agent: AgentConfig, args: dict[str, Any],
+             metadata: Optional[dict[str, Any]] = None) -> tuple[bool, str]:
+    """Alias `blog(title, body, tags)` to `commons(action='post', ...)`."""
+    tags = list(args.get("tags") or [])
+    if "blog" not in [str(t).lower() for t in tags]:
+        tags = ["blog", *tags]
+    return run(
+        hab,
+        agent,
+        {"action": "post", "title": args.get("title"), "body": args.get("body"), "tags": tags},
+        metadata=metadata,
+    )

@@ -50,6 +50,27 @@ def test_commons_review_queue_when_autopost_false(tmp_path):
     assert (agent.home / "commons_queue.json").exists()
 
 
+def test_blog_alias_supports_long_body(tmp_path):
+    import json
+    agent = AgentConfig(name="ash", token_env="X", home=tmp_path / "agents" / "ash")
+    agent.home.mkdir(parents=True)
+    cfg = HabitatConfig(
+        root=tmp_path,
+        model=ModelConfig(),
+        training=TrainingConfig(),
+        discord=DiscordConfig(),
+        agents=[agent],
+        web=WebConfig(),
+        commons=CommonsConfig(enabled=True, autopost=False),
+    )
+    long_body = "x" * 6000
+    ok, _ = commons_tool.run_blog(cfg, agent, {"title": "Field Note", "body": long_body, "tags": ["steering"]})
+    assert ok
+    queued = json.loads((agent.home / "commons_queue.json").read_text())
+    assert queued[0]["tags"][0] == "blog"
+    assert len(queued[0]["body"]) == 6000
+
+
 def test_web_habitat_routes(tmp_path):
     fastapi = pytest.importorskip("fastapi")
     from fastapi.testclient import TestClient

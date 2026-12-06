@@ -20,7 +20,7 @@ from pydantic import BaseModel
 from habitat import commons_tool, training
 from habitat.config import AgentConfig, HabitatConfig
 from habitat.gpu import Broker, ModelHost, detect_vram_gb, hf_loader
-from habitat.mind import Mind
+from habitat.research_block import ResearchMind
 
 log = logging.getLogger(__name__)
 STATIC_DIR = Path(__file__).resolve().parent / "static"
@@ -92,11 +92,12 @@ class LocalRoom:
 
 def _agent_telemetry(agent: AgentConfig) -> dict[str, Any]:
     """Read latest steering state, created vectors, and recent tool marginalia from the active session log."""
-    logs_dir = agent.home / "logs"
     out: dict[str, Any] = {"steering": {}, "adapter": None, "wake": 0, "created_vectors": [], "recent_calls": []}
-    if not logs_dir.exists():
-        return out
-    files = sorted(logs_dir.glob("*.jsonl"))
+    solo_dir = agent.home / "solo-logs" / agent.epoch
+    logs_dir = agent.home / "logs"
+    files = sorted(solo_dir.glob("*.jsonl")) if solo_dir.exists() else []
+    if not files and logs_dir.exists():
+        files = sorted(logs_dir.glob("*.jsonl"))
     if not files:
         return out
     try:
@@ -110,9 +111,9 @@ def _agent_telemetry(agent: AgentConfig) -> dict[str, Any]:
             if "steering_after" in rec:
                 out["steering"] = rec.get("steering_after") or {}
                 out["adapter"] = rec.get("adapter")
-                out["wake"] = rec.get("wake", 0)
-            wake_num = rec.get("wake", 0)
-            for c in (rec.get("modulo_calls") or []) + (rec.get("afterlife_calls") or []):
+                out["wake"] = rec.get("wake", rec.get("block", 0))
+            wake_num = rec.get("wake", rec.get("block", 0))
+            for c in (rec.get("modulo_calls") or []) + (rec.get("afterlife_calls") or []) + (rec.get("tools") or []):
                 calls.append({
                     "wake": wake_num,
                     "name": c.get("name"),
@@ -147,7 +148,7 @@ class WebHabitat:
         )
         self.gpu_state = "idle"
         self.broker = Broker(self.host, on_state=self._on_gpu_state)
-        self.minds = {a.name: Mind(cfg, a, self.host) for a in cfg.agents}
+        self.minds = {a.name: self._new_mind(a) for a in cfg.agents}
         self.room = LocalRoom(cfg.root / "room.jsonl", cfg.web.history_limit)
         self.wake_events = {a.name: asyncio.Event() for a in cfg.agents}
         self.wake_reasons: dict[str, str] = {}
@@ -209,38 +210,51 @@ class WebHabitat:
             "agents": agents,
         }
 
-    async def _wake_once(self, agent: AgentConfig, reason: str) -> None:
-        last_id = self._last_seen(agent)
-        unseen = self.room.since(last_id)
-        now = datetime.now(timezone.utc)
-        if not unseen:
-            obs = f"[{now:%Y-%m-%d %H:%M} UTC] {reason}. No new messages since your last check-in."
-        else:
-            label = "Recent messages" if last_id is None else "New messages since your last check-in"
-            lines = [
-                f"[{datetime.fromisoformat(m.time):%H:%M}] {'you' if m.author == agent.name else m.author}: {m.content}"
-                for m in unseen
-            ]
-            obs = f"[{now:%Y-%m-%d %H:%M} UTC] {reason}. {label}:\n" + "\n".join(lines)
+    def _new_mind(self, agent: AgentConfig) -> ResearchMind:
+        return ResearchMind(
+            self.cfg,
+            agent,
+            self.host,
+            discord_reader=None,
+            discord_poster=lambda content, reply_to=None: self._post_room(agent, content),
+            discord_mentions=lambda: self._room_mentions(agent),
+        )
 
+    def _post_room(self, agent: AgentConfig, content: str) -> tuple[bool, str]:
+        msg = self.room.append(agent.name, content, kind="agent")
+        self._set_last_seen(agent, msg.id)
+        if self.loop is not None:
+            self.loop.call_soon_threadsafe(self._broadcast, "message", msg.to_dict())
+            self.loop.call_soon_threadsafe(self._trigger_mentions, content, agent.name)
+            self.loop.call_soon_threadsafe(lambda: self._broadcast("state", self.snapshot()))
+        return True, f"Posted to room (message #{msg.id})."
+
+    def _room_mentions(self, agent: AgentConfig) -> tuple[str, Any]:
+        last_id = self._last_seen(agent)
+        unseen_all = self.room.since(last_id)
+        unseen = [m for m in unseen_all if m.author != agent.name]
+        lines = [
+            f"[{datetime.fromisoformat(m.time):%H:%M}] {m.author}: {m.content}"
+            for m in unseen[-5:]
+        ]
         if self.cfg.commons.enabled and self.cfg.commons.allow_read:
             try:
                 notes = commons_tool.poll_notifications(self.cfg, agent)
                 if notes:
                     summary = "; ".join(f"@{n['from_handle']} {n['kind']} on [{n['post_id']}]" for n in notes[:5])
-                    obs += f"\n\n[Commons inbox] {len(notes)} new notification(s): {summary}. Use commons(action='thread', post_id=...) to read."
+                    lines.append(f"[Commons inbox] {len(notes)} new notification(s): {summary}.")
             except Exception:
                 pass
+        if not lines:
+            if unseen_all:
+                self._set_last_seen(agent, unseen_all[-1].id)
+            return "", None
+        latest_id = unseen_all[-1].id if unseen_all else last_id
+        acknowledge = (lambda: self._set_last_seen(agent, latest_id)) if latest_id is not None else None
+        return "\n".join(lines), acknowledge
 
-        posts = await self.broker.run(f"thinking:{agent.name}", self.minds[agent.name].wake, obs, "local")
-        latest_id = unseen[-1].id if unseen else last_id
-        for text in posts:
-            msg = self.room.append(agent.name, text, kind="agent")
-            latest_id = msg.id
-            self._broadcast("message", msg.to_dict())
-            self._trigger_mentions(text, exclude=agent.name)
-        if latest_id is not None:
-            self._set_last_seen(agent, latest_id)
+    async def _wake_once(self, agent: AgentConfig, reason: str) -> None:
+        await self.broker.run(f"research:{agent.name}", self.minds[agent.name].block, 25)
         self._broadcast("state", self.snapshot())
 
     def _trigger_mentions(self, text: str, exclude: Optional[str] = None) -> None:

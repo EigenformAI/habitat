@@ -248,8 +248,8 @@ def test_research_mind_memory_v2_uses_workshop_prompt_and_inventory(tmp_path: Pa
     mind.block(turns=1)
     sys_prompt = steer.seen[0][0][0]["content"]
     user_msg = steer.seen[0][0][1]["content"]
-    assert "personal workshop" in sys_prompt
-    assert "There is no user here" in sys_prompt
+    assert "future self" in sys_prompt
+    assert "No user is waiting" in sys_prompt
     assert "[block 1 | turn 1/1 | private]" in user_msg
     assert "[Workshop: 0 workspace files | 0 created vectors | 0 active stars | adapter: none]" in user_msg
 

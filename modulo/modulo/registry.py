@@ -138,11 +138,8 @@ class VectorRegistry:
             e = self.entries[name]
             lo = max(e.safe_strength_min, -max_strength)
             hi = min(e.safe_strength_max, max_strength)
-            lines.append(
-                f"- {name}: {e.description} "
-                f"(strength range {lo:g} to {hi:g}, "
-                f"layer {e.layer}). {e.sign_convention}"
-            )
+            detail = e.description if e.description.startswith("[Made by you") else (e.sign_convention or e.description)
+            lines.append(f"- {name}: {detail} [{lo:g}..{hi:g}]")
         return "\n".join(lines)
 
     @property

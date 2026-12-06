@@ -27,7 +27,7 @@ class ModelConfig:
     context_tokens: int = 12000
     include_community: bool = False       # offer unverified community-index vectors
     mailbox_context_tokens: int = 4096   # rendered input plus generation
-    auto_extract_vectors: bool = True    # fill missing Modulo starter vectors on model load
+    auto_extract_vectors: bool = False   # fill missing Modulo starter vectors on model load
 
 
 @dataclass

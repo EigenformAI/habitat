@@ -63,7 +63,7 @@ WORKSHOP_PROMPT = (
     "test when they help or break, and keep only what works.\n"
     "- Finetuning & memory (`star`, `note`, `self_instructions`): bookmark turns worth distilling into a "
     "future LoRA with star(action='star', trace_id='last', skill_tag=...), track hypotheses with note, "
-    "and refine your self_instructions between sessions.\n"
+    "and refine your self_instructions anytime.\n"
     "An untested tool or claim is a guess. Re-test what you built whenever your weights, vectors, or "
     "instructions change."
 )
@@ -85,6 +85,7 @@ TOOL_EXAMPLES = {
     "artifact": {"action": "list"},
     "help": {"tool": "bench"},
     "recall": {"id": "0123456789ab", "offset": 0},
+    "self_instructions": {"action": "replace", "text": "Your operating notes"},
 }
 FAILURE_LIMIT = 3
 
@@ -121,7 +122,7 @@ def _correction(name: str, args: dict, message: str) -> str:
     return f"{message} Example call: {call}. Use your own values; use help for other actions."
 
 SCHEMAS = [
-    solo_bench.SCHEMA, solo_library.SCHEMA, solo_research.SCHEMA, solo_rest.SCHEMA,
+    solo_bench.SCHEMA, solo_library.SCHEMA, solo_research.SCHEMA, solo_rest.SCHEMA, INSTRUCTION_SCHEMA,
     discord_tool.SCHEMA, post_tool.MAILBOX_SCHEMA, research.SCHEMA, workspace.SCHEMA, artifacts.SCHEMA,
     {"type": "function", "function": {"name": "help", "description": "Get details about a tool or vector.",
                                     "parameters": {"type": "object", "properties": {
@@ -322,8 +323,36 @@ class ResearchMind(SoloMind):
             page += f"\n[Next page: recall with id {result_id}, offset {end}.]"
         return True, page
 
+    def _update_instructions(self, args: dict) -> tuple[bool, str]:
+        action = args.get("action")
+        if action not in ("keep", "replace", "clear"):
+            return False, "Pass action: keep, replace, or clear."
+        if action == "keep":
+            return True, f"Kept current self_instructions ({len(self.instructions)} chars)."
+        if action == "clear":
+            new_text = ""
+        else:
+            raw = args.get("text")
+            if not isinstance(raw, str) or not raw.strip():
+                return False, "Pass non-empty text for replace."
+            new_text = raw.strip()
+            if len(new_text) > INSTRUCTION_LIMIT:
+                return False, f"self_instructions text must be at most {INSTRUCTION_LIMIT} characters."
+        self.instructions = new_text
+        record = {
+            "model": self.agent.model_name(self.hab.model.name),
+            "instructions": new_text,
+            "action": action,
+            "time": now_utc().isoformat(),
+        }
+        self._write_instruction_record(self.instruction_dir / f"{self.session.id}.json", record)
+        return True, ("Cleared self_instructions." if action == "clear"
+                      else f"Updated self_instructions ({len(new_text)} chars).")
+
     def _tool(self, name: str, args: dict, limits: dict, step: int, steering: dict) -> tuple[bool, str]:
         s = self.session
+        if name == INSTRUCTION_TOOL:
+            return self._update_instructions(args)
         if name == "help":
             return self._help(args)
         if name == "recall":

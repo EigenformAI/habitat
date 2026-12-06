@@ -162,6 +162,25 @@ def test_discover_cached_models_and_custom_config(tmp_path):
     assert loaded.model.name == "Qwen/Qwen3-32B-AWQ"
 
 
+def test_self_instructions_roundtrip(tmp_path):
+    from habitat.mind import load_self_instructions, run_self_instructions
+
+    agent = AgentConfig(name="ash", token_env="X", home=tmp_path / "agents" / "ash")
+    agent.transcripts.mkdir(parents=True)
+    assert load_self_instructions(agent, "Qwen/Qwen3-32B-AWQ") == ""
+
+    ok, _, new_inst = run_self_instructions(
+        agent, "Qwen/Qwen3-32B-AWQ", "ash-s1",
+        {"action": "replace", "text": "Always test steering against baseline."}, ""
+    )
+    assert ok and new_inst == "Always test steering against baseline."
+    assert load_self_instructions(agent, "Qwen/Qwen3-32B-AWQ") == "Always test steering against baseline."
+
+    ok, _, cleared = run_self_instructions(agent, "Qwen/Qwen3-32B-AWQ", "ash-s2", {"action": "clear"}, new_inst)
+    assert ok and cleared == ""
+    assert load_self_instructions(agent, "Qwen/Qwen3-32B-AWQ") == ""
+
+
 def test_web_habitat_routes(tmp_path):
     fastapi = pytest.importorskip("fastapi")
     from fastapi.testclient import TestClient

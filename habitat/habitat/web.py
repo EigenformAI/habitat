@@ -189,6 +189,7 @@ class WebHabitat:
                 "adapter": run_id or "base",
                 "due_training": training.due(a.store),
                 "persona": a.persona()[:400],
+                "instructions": self.minds[a.name].instructions[:400],
                 "steering": tel["steering"],
                 "wake": tel["wake"],
                 "created_vectors": tel["created_vectors"],

@@ -141,7 +141,13 @@ function renderState(s) {
     }</div>
       ${steerHtml}
       ${compassHtml}
-      <div class="persona-quote">${a.persona ? esc(a.persona) : "No self-portrait inscribed yet."}</div>
+      <div class="persona-quote">${
+        a.instructions
+          ? esc(a.instructions)
+          : a.persona
+          ? esc(a.persona)
+          : "No self-instructions inscribed yet."
+      }</div>
       ${marginaliaHtml}
     `;
     card.querySelector("[data-wake]").addEventListener("click", () => wakeAgent(a.name));

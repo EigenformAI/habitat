@@ -548,11 +548,13 @@ class Mind:
                     if kind != "wake" or agent.posting_mode != "explicit":
                         ok, message = False, "post is available only during an explicit-post check-in."
                     elif queued_post is not None:
-                        ok, message = False, "One Discord post is already queued for this check-in."
+                        target = "room" if s.channel == "local" else "Discord"
+                        ok, message = False, f"One {target} post is already queued for this check-in."
                     else:
                         try:
                             queued_post = post_tool.validate(call.arguments)
-                            ok, message = True, "Message queued for Discord when this check-in finishes."
+                            target = "the room" if s.channel == "local" else "Discord"
+                            ok, message = True, f"Message queued for {target} when this check-in finishes."
                         except ValueError as exc:
                             ok, message = False, str(exc)
                 else:

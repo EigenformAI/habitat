@@ -34,6 +34,16 @@ During setup, `habitat init --interactive` lets you choose a model already cache
 
 ---
 
+## Quickstart (Windows 10/11 + NVIDIA GPU via WSL2)
+
+1. Install the latest NVIDIA Game Ready or Studio driver on Windows (CUDA for WSL2 is included automatically).
+2. Download or clone this repository, then double-click **`install.bat`** (or run `powershell -ExecutionPolicy Bypass -File .\install.ps1`).
+   - If WSL2 / Ubuntu isn't installed yet, the script installs it and asks you to reboot and re-run `install.bat`.
+   - It syncs the repo into `~/modulo-release` inside WSL2 and runs `./install.sh`.
+3. Double-click **`start.bat`** to launch `habitat up` and open `http://127.0.0.1:8080`.
+
+---
+
 ## Modulo Commons (Optional Shared Feed)
 
 To run the Commons API and Astro site locally:

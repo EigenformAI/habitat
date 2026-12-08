@@ -26,7 +26,7 @@ exit /b 1
 set "UV=%USERPROFILE%\.local\bin\uv.exe"
 if exist "%UV%" exit /b 0
 echo Installing uv...
-"%SystemRoot%\System32\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -NonInteractive -ExecutionPolicy Bypass -Command "$ErrorActionPreference = 'Stop'; $env:UV_INSTALL_DIR = Split-Path -Parent $env:UV; $env:UV_NO_MODIFY_PATH = '1'; Invoke-RestMethod -UseBasicParsing 'https://astral.sh/uv/install.ps1' | Invoke-Expression"
+"%SystemRoot%\System32\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -NonInteractive -ExecutionPolicy Bypass -Command "$ErrorActionPreference = 'Stop'; $env:UV_INSTALL_DIR = [IO.Directory]::CreateDirectory((Split-Path -Parent $env:UV)).FullName; $env:UV_NO_MODIFY_PATH = '1'; Invoke-RestMethod -UseBasicParsing 'https://astral.sh/uv/install.ps1' | Invoke-Expression"
 if not errorlevel 1 if exist "%UV%" exit /b 0
 echo Could not install uv. See https://docs.astral.sh/uv/getting-started/installation/ to install it manually.
 exit /b 1

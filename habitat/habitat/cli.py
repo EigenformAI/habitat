@@ -43,9 +43,14 @@ def _afterlife(store: Path, *argv: str) -> dict:
         return {"ok": False, "error": (proc.stderr or proc.stdout).strip()}
 
 
-def _set_store_defaults(config_toml: Path, *, disable_training: bool = False) -> None:
+def _set_store_defaults(config_toml: Path, profile: dict | None = None) -> None:
+    """Apply shared-GPU, native-platform, and selected-profile defaults to a new store."""
+    defaults = dict(STORE_DEFAULTS)
+    if sys.platform == "win32":
+        defaults["training_enabled"] = "false"
+    if profile and profile.get("eval_probe_max_new_tokens"):
+        defaults["probe_max_new_tokens"] = str(profile["eval_probe_max_new_tokens"])
     text = config_toml.read_text(encoding="utf-8")
-    defaults = {**STORE_DEFAULTS, "training_enabled": "false"} if disable_training else STORE_DEFAULTS
     for key, value in defaults.items():
         text = re.sub(rf"(?m)^{key}\s*=.*$", f"{key} = {value}", text)
     config_toml.write_text(text, encoding="utf-8")
@@ -180,15 +185,7 @@ def cmd_init(args) -> int:
         if not result.get("ok"):
             print(f"{agent.name}: afterlife init failed: {result.get('error')}", file=sys.stderr)
             return 1
-        _set_store_defaults(agent.store / "config.toml", disable_training=sys.platform == "win32")
-        if prof and prof.get("eval_probe_max_new_tokens"):
-            cfg_file = agent.store / "config.toml"
-            text = re.sub(
-                r"(?m)^probe_max_new_tokens\s*=.*$",
-                f"probe_max_new_tokens = {prof['eval_probe_max_new_tokens']}",
-                cfg_file.read_text(encoding="utf-8"),
-            )
-            cfg_file.write_text(text, encoding="utf-8")
+        _set_store_defaults(agent.store / "config.toml", prof)
         print(f"{agent.name}: created {agent.store} (edit its config.toml for training limits)")
     return 0
 

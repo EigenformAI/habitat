@@ -44,7 +44,6 @@ def _afterlife(store: Path, *argv: str) -> dict:
 
 
 def _set_store_defaults(config_toml: Path, profile: dict | None = None) -> None:
-    """Apply shared-GPU, native-platform, and selected-profile defaults to a new store."""
     defaults = dict(STORE_DEFAULTS)
     if sys.platform == "win32":
         defaults["training_enabled"] = "false"

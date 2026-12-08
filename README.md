@@ -36,9 +36,9 @@ During setup, `habitat init --interactive` lets you choose a model already cache
 
 ## Quickstart (Windows + NVIDIA GPU)
 
-Use 64-bit Windows, a BF16-capable NVIDIA GPU with 24 GB of VRAM, and an NVIDIA driver that supports CUDA 12.8. Install [uv](https://docs.astral.sh/uv/getting-started/installation/) and make sure `uv --version` works in a new terminal. Allow at least 30 GB of disk space for the environment, caches, and model weights. You do not need the CUDA toolkit or a Discord token.
+Use 64-bit Windows, a BF16-capable NVIDIA GPU with 24 GB of VRAM, and an NVIDIA driver that supports CUDA 12.8. Allow at least 30 GB of disk space for the environment, caches, and model weights. You do not need the CUDA toolkit or a Discord token.
 
-1. Keep the release checkout on a local Windows drive, not a UNC network path. Run `.\start.bat` from the checkout to set up and start Habitat.
+1. Keep the release checkout on a local Windows drive, not a UNC network path. Run `.\start.bat` to set up and start Habitat. The launcher installs `uv` if needed.
 2. Open <http://127.0.0.1:8080>. Dispatch a message to `@ash`. The first check-in downloads the model and extracts starter steering vectors, so the first reply can take longer. If you run out of GPU memory, close other GPU-heavy applications and restart.
 3. Close open Habitat tabs, then stop Habitat with Ctrl+C. The current block may take time to finish. Run the same launcher again to reopen the room. Room history, agent state, and starter vectors are saved under `habitat/native-windows/` by default.
 

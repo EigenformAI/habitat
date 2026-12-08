@@ -43,9 +43,10 @@ def _afterlife(store: Path, *argv: str) -> dict:
         return {"ok": False, "error": (proc.stderr or proc.stdout).strip()}
 
 
-def _set_store_defaults(config_toml: Path) -> None:
+def _set_store_defaults(config_toml: Path, *, disable_training: bool = False) -> None:
     text = config_toml.read_text(encoding="utf-8")
-    for key, value in STORE_DEFAULTS.items():
+    defaults = {**STORE_DEFAULTS, "training_enabled": "false"} if disable_training else STORE_DEFAULTS
+    for key, value in defaults.items():
         text = re.sub(rf"(?m)^{key}\s*=.*$", f"{key} = {value}", text)
     config_toml.write_text(text, encoding="utf-8")
 
@@ -179,7 +180,7 @@ def cmd_init(args) -> int:
         if not result.get("ok"):
             print(f"{agent.name}: afterlife init failed: {result.get('error')}", file=sys.stderr)
             return 1
-        _set_store_defaults(agent.store / "config.toml")
+        _set_store_defaults(agent.store / "config.toml", disable_training=sys.platform == "win32")
         if prof and prof.get("eval_probe_max_new_tokens"):
             cfg_file = agent.store / "config.toml"
             text = re.sub(
@@ -300,6 +301,8 @@ def cmd_chat(args) -> int:
 
 def cmd_train_now(args) -> int:
     """Run due training for every agent (or one) now. Don't use it while `habitat run` is up."""
+    if sys.platform == "win32":
+        raise ConfigError("Afterlife training is unavailable on native Windows.")
     from habitat import training
     cfg = _load(args)
     agents = [cfg.agent(args.agent)] if args.agent else cfg.agents

@@ -14,7 +14,6 @@
 
 from __future__ import annotations
 
-import fcntl
 import hashlib
 import json
 import os
@@ -118,7 +117,30 @@ class Store:
         them inside.
         """
         self.root.mkdir(parents=True, exist_ok=True)
-        with open(self.root / ".lock", "a+", encoding="utf-8") as lock:
+        with open(self.root / ".lock", "a+b") as lock:
+            if os.name == "nt":
+                import errno
+                import msvcrt
+                import time
+
+                # Lock the same byte in every process. A Win32 byte-range lock
+                # may extend past EOF, so an empty lockfile is sufficient.
+                lock.seek(0)
+                while True:
+                    try:
+                        msvcrt.locking(lock.fileno(), msvcrt.LK_NBLCK, 1)
+                        break
+                    except OSError as exc:
+                        if exc.errno != errno.EACCES:
+                            raise
+                        time.sleep(0.05)
+                try:
+                    yield
+                finally:
+                    lock.seek(0)
+                    msvcrt.locking(lock.fileno(), msvcrt.LK_UNLCK, 1)
+                return
+            import fcntl
             fcntl.flock(lock, fcntl.LOCK_EX)
             try:
                 yield

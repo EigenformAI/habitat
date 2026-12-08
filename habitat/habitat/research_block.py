@@ -7,6 +7,7 @@ import os
 import re
 import secrets
 from datetime import datetime
+from pathlib import Path
 from tempfile import NamedTemporaryFile
 
 from habitat import curation, feed, memory
@@ -156,19 +157,22 @@ class ResearchMind(SoloMind):
 
     def _write_instruction_record(self, path, record, *, claim=False):
         self.instruction_dir.mkdir(mode=0o700, exist_ok=True)
-        with NamedTemporaryFile(mode="w", encoding="utf-8", dir=self.instruction_dir,
-                                delete=False) as out:
-            temp = path.with_name(os.path.basename(out.name))
-            try:
+        out = NamedTemporaryFile(mode="w", encoding="utf-8", dir=self.instruction_dir, delete=False)
+        temp = Path(out.name)
+        try:
+            with out:
                 json.dump(record, out, ensure_ascii=False)
                 out.flush()
                 os.fsync(out.fileno())
-                if claim:
-                    os.link(temp, path)
-                else:
-                    temp.replace(path)
-            finally:
-                temp.unlink(missing_ok=True)
+            # A claim must fail if the destination exists. POSIX rename would replace it.
+            if claim and os.name == "nt":
+                temp.rename(path)
+            elif claim:
+                os.link(temp, path)
+            else:
+                temp.replace(path)
+        finally:
+            temp.unlink(missing_ok=True)
 
     def _revise_instructions(self, previous):
         path = self.instruction_dir / f"{previous['session_id']}.json"

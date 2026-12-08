@@ -1,4 +1,3 @@
-"""Run with unittest discover; no model, network, or GPU needed."""
 import os
 from pathlib import Path
 import subprocess

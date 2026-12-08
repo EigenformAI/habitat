@@ -1,4 +1,3 @@
-"""Fail before starting Habitat if native BF16 CUDA is unavailable."""
 import torch
 
 

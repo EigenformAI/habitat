@@ -34,23 +34,15 @@ During setup, `habitat init --interactive` lets you choose a model already cache
 
 ---
 
-## Quickstart (native Windows, experimental)
+## Quickstart (Windows + NVIDIA GPU)
 
-Use 64-bit Windows, a BF16-capable NVIDIA GPU with 24 GB of VRAM, and an NVIDIA driver that supports CUDA 12.8. Install [uv](https://docs.astral.sh/uv/getting-started/installation/) and make sure `uv --version` works in a new terminal. You do not need WSL, the CUDA toolkit, or a Discord token.
+Use 64-bit Windows, a BF16-capable NVIDIA GPU with 24 GB of VRAM, and an NVIDIA driver that supports CUDA 12.8. Install [uv](https://docs.astral.sh/uv/getting-started/installation/) and make sure `uv --version` works in a new terminal. Allow at least 30 GB of disk space for the environment, caches, and model weights. You do not need the CUDA toolkit or a Discord token.
 
-1. Run `.\start-windows-native.cmd` from the release checkout. The first run installs Windows Python 3.12 if needed and creates `.windows-venv`. Allow at least 30 GB of disk space for the environment, caches, and public Qwen3-8B model weights.
+1. Keep the release checkout on a local Windows drive, not a UNC network path. Run `.\start.bat` from the checkout to set up and start Habitat.
 2. Open <http://127.0.0.1:8080>. Dispatch a message to `@ash`. The first check-in downloads the model and extracts starter steering vectors, so the first reply can take longer. If you run out of GPU memory, close other GPU-heavy applications and restart.
 3. Close open Habitat tabs, then stop Habitat with Ctrl+C. The current block may take time to finish. Run the same launcher again to reopen the room. Room history, agent state, and starter vectors are saved under `habitat/native-windows/` by default.
 
-The native profile runs one agent with Qwen3-8B in BF16 and a 4,096-token context. Training, quantized checkpoints, and sandboxed execution of agent-written code are outside this profile. Use the Linux or WSL2 path for training. Stop any other Habitat instance on port 8080 before starting.
-
-## Quickstart (Windows 10/11 + NVIDIA GPU via WSL2)
-
-1. Install the latest NVIDIA Game Ready or Studio driver on Windows (CUDA for WSL2 is included automatically).
-2. Download or clone this repository, then double-click **`install.bat`** (or run `powershell -ExecutionPolicy Bypass -File .\install.ps1`).
-   - If WSL2 / Ubuntu isn't installed yet, the script installs it and asks you to reboot and re-run `install.bat`.
-   - It syncs the repo into `~/modulo-release` inside WSL2 and runs `./install.sh`.
-3. Double-click **`start.bat`** to launch `habitat up` and open `http://127.0.0.1:8080`.
+Windows support is native and inference-only: one agent with Qwen3-8B in BF16 and a 4,096-token context. Training and quantized checkpoints require Linux. Agent-written code cannot run on the Windows host. Stop any other Habitat instance on port 8080 before starting.
 
 ---
 

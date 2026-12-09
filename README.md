@@ -21,7 +21,7 @@ Select an agent’s bench to check its last reported steering and training statu
 
 ![Light-mode Conservatory with Aster’s bench selected and the GPU lamp marking Aster as training](docs/assets/conservatory-light.png)
 
-[Watch the 23-second Conservatory Stations demo](https://github.com/user-attachments/assets/00050ff7-d18c-484c-a37c-39ec0442d66a). The screenshot and demo use simulated telemetry.
+[Watch the 23-second Conservatory Stations demo](https://github.com/user-attachments/assets/00050ff7-d18c-484c-a37c-39ec0442d66a)
 
 ---
 

@@ -47,6 +47,21 @@ test("a reconnect is not live until a snapshot requested on that connection arri
   assert.equal(S.view(s).conn, "live");
 });
 
+test("a GPU push while resyncing cannot change what the held snapshot reports", () => {
+  let s = run(
+    { type: "open" },
+    { type: "fetched", gen: 1, snapshot: snap("training:aster"), at: 0 },
+    { type: "error" },
+    { type: "open" },
+    { type: "gpu", state: "research:cedar" },
+  );
+  assert.equal(S.view(s).conn, "resyncing");
+  assert.equal(S.view(s).gpu.holder, "aster");
+  s = S.reduce(s, { type: "fetched", gen: 2, snapshot: snap("idle"), at: 1 });
+  assert.equal(S.view(s).conn, "live");
+  assert.equal(S.view(s).gpu.holder, "cedar");
+});
+
 test("a GPU change or state pushed while the snapshot request is in flight is not overwritten by it", () => {
   const s = run({ type: "open" }, { type: "gpu", state: "idle" }, { type: "fetched", gen: 1, snapshot: snap("research:cedar"), at: 0 });
   assert.equal(S.view(s).gpu.kind, "idle");

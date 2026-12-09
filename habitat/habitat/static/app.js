@@ -102,7 +102,8 @@ function renderFolios(agents) {
   // Rebuilt on every snapshot: keep keyboard focus and open marginalia with their agent.
   const active = agentsList.contains(document.activeElement) ? document.activeElement : null;
   const focusAgent = active?.closest(".folio-card")?.dataset.agent;
-  const focusWake = active?.hasAttribute("data-wake");
+  const focusSelector = active?.hasAttribute("data-wake") ? "[data-wake]"
+    : active?.matches(".marginalia summary") ? ".marginalia summary" : ".folio-title";
   const open = new Set([...agentsList.querySelectorAll("details[open]")].map((d) => d.closest(".folio-card").dataset.agent));
   agentsList.innerHTML = "";
 
@@ -178,7 +179,7 @@ function renderFolios(agents) {
     card.querySelector("[data-wake]").addEventListener("click", () => wakeAgent(a.name));
     if (open.has(a.name)) card.querySelector("details")?.setAttribute("open", "");
     agentsList.appendChild(card);
-    if (a.name === focusAgent) card.querySelector(focusWake ? "[data-wake]" : ".folio-title").focus({ preventScroll: true });
+    if (a.name === focusAgent) (card.querySelector(focusSelector) || card.querySelector(".folio-title")).focus({ preventScroll: true });
   });
 }
 

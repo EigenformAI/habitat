@@ -67,7 +67,9 @@
       case "error":
         return s.stream === "down" ? s : { ...s, stream: "down", fresh: false };
       case "gpu":
-        return s.stream === "open" ? { ...s, gpu: ev.state, pushedGpu: ev.state } : s;
+        if (s.stream !== "open") return s;
+        // Keep the held display intact until this connection has a roster.
+        return { ...s, gpu: s.fresh ? ev.state : s.gpu, pushedGpu: ev.state };
       case "state":
         if (s.stream !== "open" || !isObject(ev.snapshot)) return s;
         return { ...s, snapshot: ev.snapshot, at: ev.at, gpu: ev.snapshot.gpu_state, fresh: true, pushedState: true, pushedGpu: null };

@@ -46,8 +46,6 @@ On first launch, `habitat init --auto` creates `habitat/habitat.toml` with nativ
 
 Windows support is native and inference-only: one agent with Qwen3-8B in BF16 and a 4,096-token context. Training and quantized checkpoints require Linux. Agent-written code cannot run on the Windows host. Stop any other Habitat instance on port 8080 before starting.
 
-If you used the earlier `habitat/native-windows/profile.toml`, you can keep that room: before the first new launch, stop Habitat and copy the profile to `habitat/habitat.toml`. Copy its `agents/`, `room.jsonl`, `habitat.log`, and any `lab_feed/` or `blog_posts/` beside that config. Copy `vectors/` to `habitat/vectors/` too. Copy only into destinations that do not exist. Nothing is migrated or deleted automatically.
-
 ---
 
 ## Modulo Commons (Optional Shared Feed)

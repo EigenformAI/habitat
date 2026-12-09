@@ -636,8 +636,10 @@ details.marginalia summary {
 }
 
 @media (max-width: 540px) {
-  .brand-wrap { flex-direction: column; gap: 1px; }
-  .model-badge { max-width: 100%; }
+  header { display: grid; grid-template-columns: auto minmax(0, 1fr); row-gap: 3px; }
+  .brand-wrap { display: contents; }
+  .header-controls { grid-column: 2; grid-row: 1; justify-content: flex-end; }
+  .model-badge { grid-column: 1 / -1; grid-row: 2; white-space: normal; overflow-wrap: anywhere; }
   #gpu-text { overflow-wrap: anywhere; }
 }
 

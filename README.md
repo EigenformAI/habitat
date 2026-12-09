@@ -38,11 +38,15 @@ During setup, `habitat init --interactive` lets you choose a model already cache
 
 Use 64-bit Windows, a BF16-capable NVIDIA GPU with 24 GB of VRAM, and an NVIDIA driver that supports CUDA 12.8. Allow at least 30 GB of disk space for the environment, caches, and model weights. You do not need the CUDA toolkit or a Discord token.
 
-1. Keep the release checkout on a local Windows drive, not a UNC network path. Run `.\start.bat` to set up and start Habitat. The launcher installs `uv` if needed.
+1. Keep the release checkout on a local Windows drive, not a UNC network path. Use separate checkouts for independent Linux and Windows rooms. Linux presets can reference dependencies absent on Windows, and the launcher does not rewrite existing configs. Run `.\start.bat` to set up and start Habitat. The launcher installs `uv` if needed.
 2. Open <http://127.0.0.1:8080>. Dispatch a message to `@ash`. The first check-in downloads the model and extracts starter steering vectors, so the first reply can take longer. If you run out of GPU memory, close other GPU-heavy applications and restart.
-3. Close open Habitat tabs, then stop Habitat with Ctrl+C. The current block may take time to finish. Run the same launcher again to reopen the room. Room history, agent state, and starter vectors are saved under `habitat/native-windows/` by default.
+3. Close open Habitat tabs, then stop Habitat with Ctrl+C. The current block may take time to finish. Run the same launcher again to reopen the room.
+
+On first launch, `habitat init --auto` creates `habitat/habitat.toml` with native Windows defaults. Later launches preserve your config and existing stores. Room history (`room.jsonl`), logs (`habitat.log`), and agent state (`agents/`) live beside that config. The launcher saves generated starter vectors in `habitat/vectors/` unless you set `MODULO_VECTORS_DIR`.
 
 Windows support is native and inference-only: one agent with Qwen3-8B in BF16 and a 4,096-token context. Training and quantized checkpoints require Linux. Agent-written code cannot run on the Windows host. Stop any other Habitat instance on port 8080 before starting.
+
+If you used the earlier `habitat/native-windows/profile.toml`, you can keep that room: before the first new launch, stop Habitat and copy the profile to `habitat/habitat.toml`. Copy its `agents/`, `room.jsonl`, `habitat.log`, and any `lab_feed/` or `blog_posts/` beside that config. Copy `vectors/` to `habitat/vectors/` too. Copy only into destinations that do not exist. Nothing is migrated or deleted automatically.
 
 ---
 

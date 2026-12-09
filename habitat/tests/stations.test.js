@@ -27,6 +27,14 @@ test("a training cycle with no agent named, or a holder off the roster, is pinne
   assert.equal(live("unreported").gpu.kind, "unknown");
 });
 
+test("an unknown GPU signal neither lights the busy lamp nor claims that an agent is off the GPU", () => {
+  const v = live("unrecognised");
+  assert.equal(S.busy(v.gpu), false);
+  assert.equal(S.gpuRelation(v.agents[0], v.gpu), "GPU activity unknown.");
+  assert.equal(S.busy(live("training").gpu), true);
+  assert.equal(S.busy(live("research:willow").gpu), true);
+});
+
 test("a reconnect is not live until a snapshot requested on that connection arrives", () => {
   let s = run({ type: "open" }, { type: "fetched", gen: 1, snapshot: snap("idle"), at: 0 });
   s = S.reduce(s, { type: "error" });

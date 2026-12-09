@@ -241,7 +241,9 @@
 
     function drawLamp() {
       const layer = svg.querySelector(".cs-lamp");
-      if (layer) layer.innerHTML = lamp(p, lampNow.x, lampNow.lit && v.conn === "live", lampNow.z);
+      // The beam marks the destination, never the unrelated benches it passes.
+      const lit = lampNow.lit && lampNow.x === lampNow.to && v.conn === "live";
+      if (layer) layer.innerHTML = lamp(p, lampNow.x, lit, lampNow.z);
     }
 
     function moveLamp(target) {
@@ -257,9 +259,10 @@
         return drawLamp();
       }
       lampNow.t0 = performance.now();
+      drawLamp();
       const tick = (t) => {
         const k = Math.min(1, (t - lampNow.t0) / MOVE_MS), e = k * k * (3 - 2 * k);
-        lampNow.x = lampNow.from + (lampNow.to - lampNow.from) * e;
+        lampNow.x = k === 1 ? lampNow.to : lampNow.from + (lampNow.to - lampNow.from) * e;
         drawLamp();
         lampNow.raf = k < 1 ? requestAnimationFrame(tick) : 0;
       };
@@ -286,7 +289,7 @@
     // Spoken after the visible name and status word.
     function tagExtra(a) {
       const steer = a.steering.filter(([, x]) => x !== 0).length;
-      const parts = [steer ? `steering on (${steer})` : "steering off"];
+      const parts = [steer ? `${steer} steering vectors last reported` : H.emptySteering(a.wake)];
       if (a.activity !== "training" && H.statusWord(a) !== "training due") {
         parts.push(a.due === true ? "training due" : a.due === false ? "training not due" : "training status not reported");
       }
@@ -338,7 +341,7 @@
         }
         b.querySelector(".cs-tag-name").textContent = a.name;
         b.title = a.name;
-        b.querySelector(".cs-tag-word").textContent = (a.activity && v.conn !== "live" ? "last: " : "") + H.statusWord(a);
+        b.querySelector(".cs-tag-word").textContent = (v.conn !== "live" ? "last: " : "") + H.statusWord(a, v.gpu);
         b.querySelector(".cs-tag-extra").textContent = tagExtra(a);
         b.dataset.state = a.activity || (a.due === true ? "due" : "off");
         b.setAttribute("aria-expanded", String(a.name === selected));
@@ -365,7 +368,7 @@
     }
 
     function steerRows(a) {
-      if (!a.steering.length) return '<p class="cs-dim">Off (baseline).</p>';
+      if (!H.steered(a)) return `<p class="cs-dim">${H.emptySteering(a.wake)}</p>`;
       return a.steering
         .map(([k, x]) => {
           const w = Math.min(50, (Math.abs(x) / H.MAX_STRENGTH) * 50);
@@ -395,7 +398,7 @@
       }
       const i = v.agents.indexOf(a);
       const live = v.conn === "live";
-      const due = a.activity === "training" ? "Running now." : a.due === true ? "Due: a pending request is ready to train." : a.due === false ? "Not due." : "Not reported.";
+      const due = a.activity === "training" ? (live ? "Running now." : "Was running.") : a.due === true ? "Due in the last snapshot." : a.due === false ? "Not due." : "Not reported.";
       const calls = a.calls.slice(-4).reverse();
       setInspector(`
         <div class="cs-insp-head">
@@ -410,10 +413,10 @@
         <p class="cs-insp-now">${live ? "" : "<strong>Last known:</strong> "}${esc(H.gpuRelation(a, v.gpu))}</p>
         <dl class="cs-facts">
           <dt>Edition</dt><dd>${esc(a.adapter ?? "not reported")}</dd>
-          <dt>Wake</dt><dd>${a.wake == null ? "not reported" : `#${esc(a.wake)}`}</dd>
+          <dt>Wake</dt><dd>${a.wake > 0 ? `#${esc(a.wake)}` : "not reported"}</dd>
           <dt>Training</dt><dd>${esc(due)}</dd>
         </dl>
-        <div class="cs-sub">Steering</div>${steerRows(a)}
+        <div class="cs-sub">Last reported steering</div>${steerRows(a)}
         <div class="cs-sub">Recent calls${calls.length ? " (newest first)" : ""}</div>
         ${calls.length ? `<ul class="cs-calls">${calls.map((c) => `<li><b>${c.wake == null ? "" : `w${esc(c.wake)} · `}${esc(c.name)}</b> · ${c.ok ? "ok" : "error"}${c.message ? ` · ${esc(c.message)}` : ""}</li>`).join("")}</ul>` : '<p class="cs-dim">None reported.</p>'}
         <p class="cs-dim">Details as of the snapshot at ${esc(clock(v.at))}${live ? "; the GPU line is live." : "; not live."}</p>

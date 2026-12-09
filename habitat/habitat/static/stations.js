@@ -99,15 +99,20 @@
 
   // Short words for a station's tag. Off the GPU we only know what is reported:
   // no "idle", "waiting" or queue position is claimed.
-  function statusWord(a) {
+  function statusWord(a, gpu) {
     if (a.activity === "training") return "training";
     if (a.activity === "inference") return a.verb === "thinking" ? "thinking" : "researching";
     if (a.due === true) return "training due";
+    if (gpu?.kind === "unknown" || gpu?.kind === "unreported") return "GPU unknown";
     return "off GPU";
   }
 
   function steered(a) {
     return a.steering.some(([, v]) => v !== 0);
+  }
+
+  function emptySteering(wake) {
+    return wake > 0 ? "No vectors reported." : "No steering report yet.";
   }
 
   function gpuSentence(gpu) {
@@ -135,7 +140,7 @@
     const due = v.agents.filter((a) => a.due === true && a.activity !== "training").map((a) => a.name);
     if (due.length) parts.push(`Training due: ${due.join(", ")}.`);
     const steer = v.agents.filter(steered).map((a) => a.name);
-    if (steer.length) parts.push(`Steering on: ${steer.join(", ")}.`);
+    if (steer.length) parts.push(`Last reported steering: ${steer.join(", ")}.`);
     return parts.join(" ");
   }
 
@@ -152,7 +157,7 @@
         const doing = gpu.kind === "training" ? "training" : gpu.verb === "thinking" ? "thinking" : "researching";
         return `Not on the GPU. ${gpu.holder}${gpu.onRoster ? "" : " (not on this roster)"} holds it, ${doing}.`;
       }
-      default: return `Not on the GPU as reported. GPU reports “${gpu.label}”.`;
+      default: return "GPU activity unknown.";
     }
   }
 
@@ -164,7 +169,7 @@
   }
 
   // Whether the GPU is known to be doing something (lights the lantern and the header pill).
-  const busy = (gpu) => gpu.kind !== "idle" && gpu.kind !== "unreported";
+  const busy = (gpu) => gpu.kind === "inference" || gpu.kind === "training" || gpu.kind === "preparing";
 
-  return { MAX_STRENGTH, busy, readGpu, readAgents, initial, reduce, view, statusWord, steered, summary, gpuRelation, neighbour };
+  return { MAX_STRENGTH, busy, readGpu, readAgents, initial, reduce, view, statusWord, steered, emptySteering, summary, gpuRelation, neighbour };
 });

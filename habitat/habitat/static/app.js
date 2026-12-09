@@ -127,7 +127,7 @@ function renderFolios(agents) {
               </div>`;
           })
           .join("")
-      : '<div class="meta-line">unsteered (baseline)</div>';
+      : `<div class="meta-line">${Stations.emptySteering(a.wake)}</div>`;
 
     const compassHtml = (Array.isArray(a.created_vectors) ? a.created_vectors : [])
       .map(
@@ -161,7 +161,7 @@ function renderFolios(agents) {
         <span>${esc(a.name)}</span>
         <button class="ghost" type="button" data-wake="${esc(a.name)}">Wake</button>
       </h3>
-      <div class="meta-line">Edition: ${esc(a.adapter)} · Wake #${esc(a.wake)}${
+      <div class="meta-line">Edition: ${esc(a.adapter)} · ${a.wake > 0 ? `Wake #${esc(a.wake)}` : "No wake reported"}${
       a.due_training ? " · training due" : ""
     }</div>
       ${steerHtml}

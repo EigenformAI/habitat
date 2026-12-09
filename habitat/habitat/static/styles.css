@@ -635,6 +635,12 @@ details.marginalia summary {
   aside { order: 4; padding: 12px; }
 }
 
+@media (max-width: 540px) {
+  .brand-wrap { flex-direction: column; gap: 1px; }
+  .model-badge { max-width: 100%; }
+  #gpu-text { overflow-wrap: anywhere; }
+}
+
 @media (pointer: coarse) {
   .cs-tag { min-height: 32px; }
   .cs-insp-nav button { min-width: 40px; min-height: 36px; }

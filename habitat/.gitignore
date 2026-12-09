@@ -9,3 +9,9 @@ agents/*/
 gpu_smoke_report.json
 unsloth_compiled_cache/
 research/
+/room.jsonl
+/habitat.log
+/vectors/
+/lab_feed/
+/blog_posts/
+/native-windows/

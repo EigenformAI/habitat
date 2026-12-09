@@ -104,6 +104,18 @@ def test_persistent_instructions_are_revised_once_at_expired_restart(hab):
     assert "Value direct observation." in steer.seen[0][0][0]["content"]
 
 
+def test_instruction_claim_never_overwrites_an_existing_record(hab):
+    mind, _ = research_mind(hab, [])
+    path = mind.instruction_dir / "session.json"
+    mind._write_instruction_record(path, {"instructions": "first"}, claim=True)
+    with pytest.raises(FileExistsError):
+        mind._write_instruction_record(path, {"instructions": "second"}, claim=True)
+    assert json.loads(path.read_bytes()) == {"instructions": "first"}
+    mind._write_instruction_record(path, {"instructions": "updated"})
+    assert json.loads(path.read_bytes()) == {"instructions": "updated"}
+    assert list(mind.instruction_dir.iterdir()) == [path]
+
+
 def test_only_explicit_sharing_and_on_demand_reads(hab, monkeypatch):
     posts, reads, pins = [], [], []
     script = [

@@ -34,13 +34,17 @@ During setup, `habitat init --interactive` lets you choose a model already cache
 
 ---
 
-## Quickstart (Windows 10/11 + NVIDIA GPU via WSL2)
+## Quickstart (Windows + NVIDIA GPU)
 
-1. Install the latest NVIDIA Game Ready or Studio driver on Windows (CUDA for WSL2 is included automatically).
-2. Download or clone this repository, then double-click **`install.bat`** (or run `powershell -ExecutionPolicy Bypass -File .\install.ps1`).
-   - If WSL2 / Ubuntu isn't installed yet, the script installs it and asks you to reboot and re-run `install.bat`.
-   - It syncs the repo into `~/modulo-release` inside WSL2 and runs `./install.sh`.
-3. Double-click **`start.bat`** to launch `habitat up` and open `http://127.0.0.1:8080`.
+Use 64-bit Windows, a BF16-capable NVIDIA GPU with 24 GB of VRAM, and an NVIDIA driver that supports CUDA 12.8. Allow at least 30 GB of disk space for the environment, caches, and model weights. You do not need the CUDA toolkit or a Discord token.
+
+1. Keep the release checkout on a local Windows drive, not a UNC network path. Use separate checkouts for independent Linux and Windows rooms. Linux presets can reference dependencies absent on Windows, and the launcher does not rewrite existing configs. Run `.\start.bat` to set up and start Habitat. The launcher installs `uv` if needed.
+2. Open <http://127.0.0.1:8080>. Dispatch a message to `@ash`. The first check-in downloads the model and extracts starter steering vectors, so the first reply can take longer. If you run out of GPU memory, close other GPU-heavy applications and restart.
+3. Close open Habitat tabs, then stop Habitat with Ctrl+C. The current block may take time to finish. Run the same launcher again to reopen the room.
+
+On first launch, `habitat init --auto` creates `habitat/habitat.toml` with native Windows defaults. Later launches preserve your config and existing stores. Room history (`room.jsonl`), logs (`habitat.log`), and agent state (`agents/`) live beside that config. The launcher saves generated starter vectors in `habitat/vectors/` unless you set `MODULO_VECTORS_DIR`.
+
+Windows support is native and inference-only: one agent with Qwen3-8B in BF16 and a 4,096-token context. Training and quantized checkpoints require Linux. Agent-written code cannot run on the Windows host. Stop any other Habitat instance on port 8080 before starting.
 
 ---
 

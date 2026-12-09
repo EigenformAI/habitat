@@ -12,7 +12,6 @@ between steps.
 
 from __future__ import annotations
 
-import fcntl
 import hashlib
 import json
 import os
@@ -314,6 +313,10 @@ def run_pending(store: Store, *, once: bool = True, dry_run: bool = False, poll_
     With ``on_result``, each result is handed over as it happens instead of
     being collected, so a long-running loop reports progress and doesn't grow.
     """
+    if os.name == "nt":
+        raise WorkerError("The Afterlife training worker requires POSIX lock inheritance and cannot run on native Windows.")
+    import fcntl
+
     results: list[dict[str, Any]] = []
 
     def report(batch: list[dict[str, Any]]) -> None:

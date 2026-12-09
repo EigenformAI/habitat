@@ -20,6 +20,7 @@ MAX_WORKSPACES = 64
 MAX_OUTPUT_FILES = 4
 OUTPUT_BYTES = 6 * (MAX_OUTPUT_FILES * FILE_BYTES + 4096) + 4096
 RUNTIME = "/usr/bin/podman"
+WINDOWS_EXECUTION_ERROR = "Running agent-written code requires the Linux Podman sandbox. Host execution is disabled."
 IDENTIFIER = re.compile(r"[a-z][a-z0-9-]{0,31}")
 FILENAME = re.compile(r"[a-zA-Z0-9][a-zA-Z0-9_.-]{0,63}")
 SCHEMA = {"type": "function", "function": {
@@ -151,6 +152,8 @@ def _collect(process, seconds: int = 20) -> bytes:
 
 
 def sandbox(image: str, request: dict) -> dict:
+    if os.name == "nt":
+        raise ValueError(WINDOWS_EXECUTION_ERROR)
     if not os.getuid() or not _matches(re.compile(r"sha256:[a-f0-9]{64}"), image):
         raise ValueError("Execution requires an unprivileged service user and a trusted local Podman image ID.")
     env = {key: os.environ[key] for key in ("HOME", "USER", "LOGNAME", "XDG_RUNTIME_DIR", "DBUS_SESSION_BUS_ADDRESS")
@@ -226,6 +229,8 @@ def run(agent, image: str, args: dict) -> tuple[bool, str]:
             return True, "Saved assessed bench evidence privately; do not submit it without reviewing the contents."
         if action != "run":
             return False, "Use list, read, write, export_bench or run."
+        if os.name == "nt":
+            return False, WINDOWS_EXECUTION_ERROR
         if not image:
             return False, "Python execution is disabled until the operator configures a trusted sandbox image."
         if not _matches(FILENAME, name) or not name.endswith(".py"):

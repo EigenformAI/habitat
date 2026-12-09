@@ -43,11 +43,30 @@ def _afterlife(store: Path, *argv: str) -> dict:
         return {"ok": False, "error": (proc.stderr or proc.stdout).strip()}
 
 
-def _set_store_defaults(config_toml: Path) -> None:
+def _set_store_defaults(config_toml: Path, profile: dict | None = None) -> None:
+    defaults = dict(STORE_DEFAULTS)
+    if sys.platform == "win32":
+        defaults["training_enabled"] = "false"
+    if profile and profile.get("eval_probe_max_new_tokens"):
+        defaults["probe_max_new_tokens"] = str(profile["eval_probe_max_new_tokens"])
     text = config_toml.read_text(encoding="utf-8")
-    for key, value in STORE_DEFAULTS.items():
+    for key, value in defaults.items():
         text = re.sub(rf"(?m)^{key}\s*=.*$", f"{key} = {value}", text)
     config_toml.write_text(text, encoding="utf-8")
+
+
+def _default_profile(vram: float) -> dict:
+    from habitat.gpu import recommend_profile
+    if sys.platform == "win32":
+        # Native inference does not install Linux's quantization/training stack.
+        return {
+            "tier": "native-bf16",
+            "name": "Qwen/Qwen3-8B",
+            "dtype": "bf16",
+            "context_tokens": 4096,
+            "max_new_tokens": 600,
+        }
+    return recommend_profile(vram)
 
 
 def _write_auto_config(
@@ -56,12 +75,13 @@ def _write_auto_config(
     dtype: Optional[str] = None,
     agents: Optional[list[str]] = None,
 ) -> dict:
-    from habitat.gpu import detect_vram_gb, infer_dtype, recommend_profile
+    from habitat.gpu import detect_vram_gb, infer_dtype
     vram = detect_vram_gb()
-    prof = recommend_profile(vram)
+    prof = _default_profile(vram)
+    native = sys.platform == "win32"
     chosen_name = model_name or prof["name"]
     chosen_dtype = dtype or (prof["dtype"] if chosen_name == prof["name"] else infer_dtype(chosen_name, vram))
-    agent_names = agents or ["ash", "birch"]
+    agent_names = agents or (["ash"] if native else ["ash", "birch"])
     agent_blocks = "\n".join(
         f'[[agents]]\nname = "{name}"\nmemory_v2 = true\nposting_mode = "explicit"\n'
         f'wake_minutes = [20, 45]\nsession_hours = 24\n'
@@ -77,9 +97,9 @@ def _write_auto_config(
         f'temperature = 0.7\n'
         f'context_tokens = {prof["context_tokens"]}\n'
         f'include_community = false\n'
-        f'auto_extract_vectors = false\n\n'
+        f'auto_extract_vectors = {str(native).lower()}\n\n'
         f'[training]\n'
-        f'enabled = true\n'
+        f'enabled = {str(not native).lower()}\n'
         f'afterlife_bin = ".venv-train/bin/afterlife"\n'
         f'check_minutes = 5\n'
         f'allowed_hours = []\n\n'
@@ -101,17 +121,21 @@ def _write_auto_config(
 
 def _prompt_interactive_config(config_path: Path) -> dict:
     from habitat.config import NAME_RE
-    from habitat.gpu import detect_vram_gb, discover_cached_models, infer_dtype, recommend_profile
+    from habitat.gpu import detect_vram_gb, discover_cached_models, infer_dtype
 
     vram = detect_vram_gb()
-    prof = recommend_profile(vram)
+    prof = _default_profile(vram)
+    native = sys.platform == "win32"
     cached = discover_cached_models()
 
     print(f"\nDetected GPU VRAM: {vram:.1f} GB (recommended: {prof['name']} [{prof['dtype']}])")
     options: list[tuple[str, str]] = []
+    if native:
+        options.append((prof["name"], f"{prof['name']} [recommended for native Windows]"))
     for m in cached:
-        options.append((m, f"{m} [cached locally]"))
-    if prof["name"] not in cached:
+        if not native or m != prof["name"]:
+            options.append((m, f"{m} [cached locally]"))
+    if not native and prof["name"] not in cached:
         options.append((prof["name"], f"{prof['name']} [download recommended]"))
     options.append(("__custom__", "Enter a custom HuggingFace model ID"))
 
@@ -127,13 +151,14 @@ def _prompt_interactive_config(config_path: Path) -> dict:
     chosen_model = options[idx][0]
     if chosen_model == "__custom__":
         chosen_model = input("HuggingFace model ID: ").strip() or prof["name"]
-    chosen_dtype = infer_dtype(chosen_model, vram)
+    chosen_dtype = prof["dtype"] if native and chosen_model == prof["name"] else infer_dtype(chosen_model, vram)
 
-    raw_count = input("\nHow many agents? (1-3) [2]: ").strip() or "2"
+    default_count = 1 if native else 2
+    raw_count = input(f"\nHow many agents? (1-3) [{default_count}]: ").strip() or str(default_count)
     try:
         count = max(1, min(3, int(raw_count)))
     except ValueError:
-        count = 2
+        count = default_count
 
     defaults = ["ash", "birch", "elm"]
     agents: list[str] = []
@@ -179,15 +204,7 @@ def cmd_init(args) -> int:
         if not result.get("ok"):
             print(f"{agent.name}: afterlife init failed: {result.get('error')}", file=sys.stderr)
             return 1
-        _set_store_defaults(agent.store / "config.toml")
-        if prof and prof.get("eval_probe_max_new_tokens"):
-            cfg_file = agent.store / "config.toml"
-            text = re.sub(
-                r"(?m)^probe_max_new_tokens\s*=.*$",
-                f"probe_max_new_tokens = {prof['eval_probe_max_new_tokens']}",
-                cfg_file.read_text(encoding="utf-8"),
-            )
-            cfg_file.write_text(text, encoding="utf-8")
+        _set_store_defaults(agent.store / "config.toml", prof)
         print(f"{agent.name}: created {agent.store} (edit its config.toml for training limits)")
     return 0
 
@@ -300,6 +317,8 @@ def cmd_chat(args) -> int:
 
 def cmd_train_now(args) -> int:
     """Run due training for every agent (or one) now. Don't use it while `habitat run` is up."""
+    if sys.platform == "win32":
+        raise ConfigError("Afterlife training is unavailable on native Windows.")
     from habitat import training
     cfg = _load(args)
     agents = [cfg.agent(args.agent)] if args.agent else cfg.agents

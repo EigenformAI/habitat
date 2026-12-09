@@ -8,6 +8,7 @@ const vramLabel = document.getElementById("vram-label");
 const runtimeInfo = document.getElementById("runtime-info");
 const agentsList = document.getElementById("agents-list");
 const themeToggle = document.getElementById("theme-toggle");
+const Stations = window.HabitatStations;
 
 function applyTheme(theme) {
   document.documentElement.dataset.theme = theme;
@@ -27,7 +28,7 @@ function esc(s) {
 }
 
 function appendMsg(m) {
-  if (document.getElementById("msg-" + m.id)) return;
+  if (!m || m.id == null || document.getElementById("msg-" + m.id)) return;
   const el = document.createElement("article");
   el.id = "msg-" + m.id;
   el.className = "ledger-entry " + (m.kind || "");
@@ -42,52 +43,77 @@ function appendMsg(m) {
       <div class="ledger-author">${esc(m.author)}</div>
       <div class="ledger-body">${esc(m.content)}</div>
     </div>`;
-  feed.appendChild(el);
+  // In id order: after a reconnect a pushed message can arrive before the fetched history.
+  const later = [...feed.children].find((x) => Number(x.id.slice(4)) > Number(m.id));
+  feed.insertBefore(el, later || null);
   feed.scrollTop = feed.scrollHeight;
 }
 
-function updateGpuAndDiorama(gpuState, agents) {
-  gpuText.textContent = gpuState || "idle";
-  gpuPill.className = "brass-pill" + (gpuState && gpuState !== "idle" ? " busy" : "");
+const plate = window.Conservatory.mount(document.getElementById("plate"), {
+  onFolio(name) {
+    const card = document.getElementById("folio-" + name);
+    if (!card) return;
+    card.scrollIntoView({ block: "start", behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" });
+    card.querySelector(".folio-title").focus({ preventScroll: true });
+  },
+  onSelect: markSelectedFolio,
+});
 
-  const alembic = document.getElementById("alembic");
-  if (alembic) {
-    alembic.classList.toggle("is-training", String(gpuState).startsWith("training:"));
-  }
+let store = Stations.initial();
+let lastSnapshot = null;
 
-  const list = (agents || []).slice(0, 3);
-  for (let idx = 0; idx < 3; idx++) {
-    const alcove = document.getElementById(`alcove-${idx}`);
-    const label = document.getElementById(`alcove-label-${idx}`);
-    const a = list[idx];
-    if (!alcove) continue;
-    alcove.style.display = a ? "" : "none";
-    if (!a) continue;
-    if (label) label.textContent = a.name.toUpperCase();
-    alcove.classList.toggle("is-thinking", gpuState === `thinking:${a.name}`);
-    alcove.classList.toggle("is-steered", Object.keys(a.steering || {}).length > 0);
+function dispatch(event) {
+  store = Stations.reduce(store, event);
+  const view = Stations.view(store);
+  plate.render(view);
+  updatePill(view);
+  if (store.snapshot !== lastSnapshot) {
+    lastSnapshot = store.snapshot;
+    renderSnapshot(store.snapshot, view);
   }
+  markSelectedFolio();
 }
 
-let lastAgents = [];
+function updatePill(view) {
+  const live = view.conn === "live";
+  const words = { connecting: "connecting…", unreachable: "offline", held: "offline", resyncing: "resyncing…" };
+  gpuText.textContent = live ? view.gpu.label : words[view.conn];
+  gpuPill.className = "brass-pill" + (live && Stations.busy(view.gpu) ? " busy" : "") + (live ? "" : " stale");
+}
 
-function renderState(s) {
-  lastAgents = s.agents || [];
-  updateGpuAndDiorama(s.gpu_state, lastAgents);
-  modelLabel.textContent = `${s.model.name} (${s.model.dtype})`;
-  vramLabel.textContent = `${s.vram_gb} GB VRAM`;
+function renderSnapshot(s, view) {
+  const model = s.model && typeof s.model === "object" ? s.model : {};
+  modelLabel.textContent = `${model.name ?? "model not reported"} (${model.dtype ?? "?"})`;
+  vramLabel.textContent = Number.isFinite(s.vram_gb) ? `${s.vram_gb} GB VRAM` : "";
+  const commons = s.commons && typeof s.commons === "object" ? s.commons : {};
   runtimeInfo.textContent = `Commons: ${
-    s.commons.enabled ? `connected (${s.commons.autopost ? "autopost" : "review"})` : "local-only"
+    commons.enabled ? `connected (${commons.autopost ? "autopost" : "review"})` : "local-only"
   }${s.last_error ? ` · Error: ${s.last_error}` : ""}`;
+  (Array.isArray(s.messages) ? s.messages : []).forEach(appendMsg);
+  renderFolios(view.agents.map((a) => a.raw));
+}
 
-  (s.messages || []).forEach(appendMsg);
+function markSelectedFolio() {
+  const name = plate.selected();
+  for (const card of agentsList.children) card.classList.toggle("is-selected", card.dataset.agent === name);
+}
+
+function renderFolios(agents) {
+  // Rebuilt on every snapshot: keep keyboard focus and open marginalia with their agent.
+  const active = agentsList.contains(document.activeElement) ? document.activeElement : null;
+  const focusAgent = active?.closest(".folio-card")?.dataset.agent;
+  const focusSelector = active?.hasAttribute("data-wake") ? "[data-wake]"
+    : active?.matches(".marginalia summary") ? ".marginalia summary" : ".folio-title";
+  const open = new Set([...agentsList.querySelectorAll("details[open]")].map((d) => d.closest(".folio-card").dataset.agent));
   agentsList.innerHTML = "";
 
-  lastAgents.forEach((a) => {
+  agents.forEach((a) => {
     const card = document.createElement("div");
     card.className = "folio-card";
+    card.id = "folio-" + a.name;
+    card.dataset.agent = a.name;
 
-    const steerEntries = Object.entries(a.steering || {});
+    const steerEntries = Object.entries(a.steering && typeof a.steering === "object" ? a.steering : {});
     const steerHtml = steerEntries.length
       ? steerEntries
           .map(([k, v]) => {
@@ -102,19 +128,19 @@ function renderState(s) {
               </div>`;
           })
           .join("")
-      : '<div class="meta-line">unsteered (baseline)</div>';
+      : `<div class="meta-line">${Stations.emptySteering(a.wake)}</div>`;
 
-    const compassHtml = (a.created_vectors || [])
+    const compassHtml = (Array.isArray(a.created_vectors) ? a.created_vectors : [])
       .map(
         (v) => `
         <div class="compass">
-          <div><strong>${esc(v.name)}</strong>${v.consistency != null ? ` · r=${v.consistency.toFixed(2)}` : ""}</div>
+          <div><strong>${esc(v.name)}</strong>${typeof v.consistency === "number" ? ` · r=${v.consistency.toFixed(2)}` : ""}</div>
           <div class="compass-poles"><span>− ${esc(v.less || "less")}</span><span>+ ${esc(v.more || "more")}</span></div>
         </div>`
       )
       .join("");
 
-    const calls = a.recent_calls || [];
+    const calls = Array.isArray(a.recent_calls) ? a.recent_calls : [];
     const marginaliaHtml = calls.length
       ? `<details class="marginalia">
           <summary>Marginalia (${calls.length} recent calls)</summary>
@@ -132,11 +158,11 @@ function renderState(s) {
       : "";
 
     card.innerHTML = `
-      <h3 class="folio-title">
+      <h3 class="folio-title" tabindex="-1">
         <span>${esc(a.name)}</span>
         <button class="ghost" type="button" data-wake="${esc(a.name)}">Wake</button>
       </h3>
-      <div class="meta-line">Edition: ${esc(a.adapter)} · Wake #${esc(a.wake)}${
+      <div class="meta-line">Edition: ${esc(a.adapter)} · ${a.wake > 0 ? `Wake #${esc(a.wake)}` : "No wake reported"}${
       a.due_training ? " · training due" : ""
     }</div>
       ${steerHtml}
@@ -151,7 +177,9 @@ function renderState(s) {
       ${marginaliaHtml}
     `;
     card.querySelector("[data-wake]").addEventListener("click", () => wakeAgent(a.name));
+    if (open.has(a.name)) card.querySelector("details")?.setAttribute("open", "");
     agentsList.appendChild(card);
+    if (a.name === focusAgent) (card.querySelector(focusSelector) || card.querySelector(".folio-title")).focus({ preventScroll: true });
   });
 }
 
@@ -171,14 +199,45 @@ form.addEventListener("submit", async (e) => {
   });
 });
 
-fetch("/api/state")
-  .then((r) => r.json())
-  .then(renderState);
+function parse(e) {
+  try {
+    return JSON.parse(e.data);
+  } catch {
+    return null;
+  }
+}
 
-const es = new EventSource("/api/events");
-es.addEventListener("message", (e) => appendMsg(JSON.parse(e.data)));
-es.addEventListener("gpu", (e) => {
-  const d = JSON.parse(e.data);
-  updateGpuAndDiorama(d.state, lastAgents);
-});
-es.addEventListener("state", (e) => renderState(JSON.parse(e.data)));
+// Every (re)opened stream asks for a fresh snapshot; Stations decides whether it still counts.
+async function fetchSnapshot(gen) {
+  for (let wait = 500; store.stream === "open" && store.gen === gen; wait = Math.min(wait * 2, 8000)) {
+    let snapshot = null;
+    try {
+      const r = await fetch("/api/state", { cache: "no-store" });
+      if (r.ok) snapshot = await r.json();
+    } catch {}
+    if (snapshot) return dispatch({ type: "fetched", gen, snapshot, at: Date.now() });
+    await new Promise((done) => setTimeout(done, wait));
+  }
+}
+
+function connect() {
+  const es = new EventSource("/api/events");
+  es.addEventListener("open", () => {
+    dispatch({ type: "open" });
+    fetchSnapshot(store.gen);
+  });
+  es.addEventListener("error", () => {
+    dispatch({ type: "error" });
+    // A non-200 reply closes an EventSource for good; anything else retries on its own.
+    if (es.readyState === EventSource.CLOSED) setTimeout(connect, 3000);
+  });
+  es.addEventListener("message", (e) => appendMsg(parse(e)));
+  es.addEventListener("gpu", (e) => {
+    const d = parse(e);
+    if (d) dispatch({ type: "gpu", state: d.state });
+  });
+  es.addEventListener("state", (e) => dispatch({ type: "state", snapshot: parse(e), at: Date.now() }));
+}
+
+dispatch({ type: "init" });
+connect();

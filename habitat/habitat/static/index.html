@@ -7,7 +7,7 @@
   <link rel="stylesheet" href="/static/styles.css" />
 </head>
 <body>
-  <main>
+  <div class="col-main">
     <header>
       <div class="brand-wrap">
         <span class="brand">Habitat</span>
@@ -15,87 +15,49 @@
       </div>
       <div class="header-controls">
         <button id="theme-toggle" class="ghost" type="button" title="Toggle Phthalo / Vellum">Vellum</button>
-        <div id="gpu-pill" class="brass-pill"><span class="dot"></span><span id="gpu-text">idle</span></div>
+        <div id="gpu-pill" class="brass-pill" title="GPU state as reported by the server"><span class="dot"></span><span id="gpu-text">connecting…</span></div>
       </div>
     </header>
-    <div id="feed"></div>
-    <form id="chat-form">
-      <input id="chat-input" type="text" placeholder="Inscribe a note to the room (use @name to wake an agent)…" autocomplete="off" />
-      <button type="submit">Dispatch</button>
-    </form>
-  </main>
+    <main>
+      <div id="feed"></div>
+      <form id="chat-form">
+        <input id="chat-input" type="text" placeholder="Inscribe a note to the room (use @name to wake an agent)…" autocomplete="off" />
+        <button type="submit">Dispatch</button>
+      </form>
+    </main>
+  </div>
 
-  <aside>
-    <div class="folio-card">
-      <h3 class="folio-title">
-        <span>Conservatory Plate</span>
-        <span id="vram-label" class="meta-line" style="margin:0;"></span>
-      </h3>
-      <svg id="diorama" viewBox="0 0 360 205" xmlns="http://www.w3.org/2000/svg" aria-label="Isometric Victorian Conservatory">
-        <!-- Isometric Conservatory Floor & Arch Ribs -->
-        <polygon class="iso-fill" points="180,28 338,106 180,184 22,106" />
-        <polyline class="iso-line" points="62,86 180,144 298,86" />
-        <polyline class="iso-line" points="102,66 258,144" />
-        <polyline class="iso-line" points="258,66 102,144" />
-        <path class="iso-line" d="M 42,96 Q 180,4 318,96" />
+  <div class="col-side">
+    <section id="plate" class="folio-card plate" aria-labelledby="plate-title">
+      <h2 class="folio-title">
+        <span id="plate-title" data-plate-title tabindex="-1">Conservatory</span>
+        <span id="vram-label" class="meta-line"></span>
+      </h2>
+      <div class="cs-stage" data-conn="connecting">
+        <svg class="cs-scene" viewBox="0 0 320 260" aria-hidden="true" focusable="false"></svg>
+        <div class="cs-stations" role="group" aria-label="Agent stations: choose one to inspect it"></div>
+        <p class="cs-note">Connecting… no state yet</p>
+      </div>
+      <p class="cs-readout" role="status"></p>
+      <div id="cs-inspector" class="cs-inspector" role="region" aria-label="Agent details" hidden></div>
+      <details class="cs-key">
+        <summary>How to read the plate</summary>
+        <ul>
+          <li>The lamp on the rail is the GPU. It hangs over the bench of the agent using it: over the plant while it researches or thinks, over the bell jar while it trains. Lit means busy.</li>
+          <li>The lamp parks at the head of the house when no listed agent is reported on the GPU. It lights there for training preparation or a reported job for an unlisted agent. Unknown activity leaves it unlit.</li>
+          <li>A cutting under the jar: training is due. Steam from the jar: training is running.</li>
+          <li>A cane with ties: steering is on, one tie per active vector (up to three).</li>
+          <li>Greyed with a banner: not live. The plate shows the last snapshot until a fresh one arrives.</li>
+        </ul>
+      </details>
+      <div id="runtime-info" class="meta-line">Loading study…</div>
+    </section>
 
-        <!-- Central GPU Alembic / Condenser -->
-        <g id="alembic">
-          <polygon class="iso-dark" points="180,82 204,94 180,106 156,94" />
-          <polygon class="iso-fill" points="156,94 180,106 180,124 156,112" />
-          <polygon class="iso-fill" points="204,94 180,106 180,124 204,112" />
-          <circle class="iso-fill" cx="180" cy="76" r="13" />
-          <path class="iso-line" d="M 180,63 C 180,50 194,50 194,64" />
-          <circle class="lamp-glow" cx="180" cy="86" r="7" />
-          <circle class="steam-dot d1" cx="176" cy="54" r="2.2" />
-          <circle class="steam-dot d2" cx="182" cy="50" r="2.8" />
-          <circle class="steam-dot d3" cx="186" cy="55" r="2" />
-          <text class="iso-label" x="180" y="138">ALEMBIC · GPU</text>
-        </g>
+    <aside id="agents-list" aria-label="Agent folios"></aside>
+  </div>
 
-        <!-- Left Alcove (Agent 0) -->
-        <g id="alcove-0" class="alcove">
-          <circle class="astrolabe-ring" cx="92" cy="108" r="28" />
-          <polygon class="iso-dark" points="92,94 120,108 92,122 64,108" />
-          <polygon class="iso-fill" points="64,108 92,122 92,135 64,121" />
-          <polygon class="iso-fill" points="120,108 92,122 92,135 120,121" />
-          <!-- Folio & Oil Lamp -->
-          <polygon class="iso-fill" points="90,104 102,110 94,114 82,108" />
-          <circle class="lamp-glow" cx="78" cy="101" r="6" />
-          <circle class="iso-line" cx="78" cy="101" r="3" />
-          <text id="alcove-label-0" class="iso-label" x="92" y="150">ASH</text>
-        </g>
-
-        <!-- Right Alcove (Agent 1) -->
-        <g id="alcove-1" class="alcove">
-          <circle class="astrolabe-ring" cx="268" cy="108" r="28" />
-          <polygon class="iso-dark" points="268,94 296,108 268,122 240,108" />
-          <polygon class="iso-fill" points="240,108 268,122 268,135 240,121" />
-          <polygon class="iso-fill" points="296,108 268,122 268,135 296,121" />
-          <!-- Folio & Oil Lamp -->
-          <polygon class="iso-fill" points="266,104 278,110 270,114 258,108" />
-          <circle class="lamp-glow" cx="282" cy="101" r="6" />
-          <circle class="iso-line" cx="282" cy="101" r="3" />
-          <text id="alcove-label-1" class="iso-label" x="268" y="150">BIRCH</text>
-        </g>
-
-        <!-- Back/Upper Alcove (Agent 2, shown when 3 agents configured) -->
-        <g id="alcove-2" class="alcove" style="display:none;">
-          <circle class="astrolabe-ring" cx="180" cy="48" r="24" />
-          <polygon class="iso-dark" points="180,36 204,48 180,60 156,48" />
-          <polygon class="iso-fill" points="156,48 180,60 180,70 156,58" />
-          <polygon class="iso-fill" points="204,48 180,60 180,70 204,58" />
-          <circle class="lamp-glow" cx="192" cy="42" r="5" />
-          <circle class="iso-line" cx="192" cy="42" r="2.5" />
-          <text id="alcove-label-2" class="iso-label" x="180" y="26">ELM</text>
-        </g>
-      </svg>
-      <div id="runtime-info" class="meta-line" style="margin:6px 0 0 0;">Loading study…</div>
-    </div>
-
-    <div id="agents-list"></div>
-  </aside>
-
+  <script src="/static/stations.js"></script>
+  <script src="/static/conservatory.js"></script>
   <script src="/static/app.js"></script>
 </body>
 </html>

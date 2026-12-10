@@ -86,6 +86,7 @@ def main() -> None:
         raise FileExistsError(args.out)
     args.out.mkdir(mode=0o700, parents=True)
     original_cfg = load(args.config)
+    original_cfg.commons.enabled = False
     host = ModelHost(original_cfg.model.name, lambda: hf_loader(
         original_cfg.model.name, original_cfg.model.dtype, original_cfg.model.device_map))
     original_prompt = mind_module.system_prompt

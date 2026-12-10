@@ -52,6 +52,7 @@ def main() -> int:
     ap.add_argument("--steps", type=int, default=40)
     args = ap.parse_args()
     cfg = config_mod.load(Path(args.config))
+    cfg.commons.enabled = False
     trained, control = cfg.agents[0], cfg.agents[1]
     host = ModelHost(cfg.model.name, lambda: hf_loader(cfg.model.name, cfg.model.dtype, cfg.model.device_map))
     events = []

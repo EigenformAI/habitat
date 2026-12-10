@@ -29,6 +29,7 @@ def main() -> None:
     if args.out.exists():
         raise FileExistsError(args.out)
     config = load(args.config)
+    config.commons.enabled = False
     if set(mapping) != {agent.name for agent in config.agents}:
         raise ValueError("assign exactly one model to each configured agent")
     args.out.mkdir(mode=0o700, parents=True)

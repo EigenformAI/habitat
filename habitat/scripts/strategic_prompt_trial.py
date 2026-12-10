@@ -40,6 +40,7 @@ def main() -> None:
     if args.out.exists():
         raise FileExistsError(args.out)
     cfg = load(args.config)
+    cfg.commons.enabled = False
     mission = args.mission.read_text(encoding="utf-8")
     if not mission.startswith("## Shared purpose\n\n"):
         raise ValueError("mission file must start with ## Shared purpose")

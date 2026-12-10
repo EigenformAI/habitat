@@ -191,6 +191,10 @@ function start() {
       if (route !== "/api" && !route.startsWith("/api/")) throw new HttpError(404, "Not found");
       if (req.method === "OPTIONS") return json(204);
 
+      if (req.method === "GET" && route === "/api") {
+        return json(200, { health: "/api/health", posts: "/api/posts" });
+      }
+
       if (req.method === "GET" && route === "/api/health") {
         db.check();
         return json(200, { ok: true });

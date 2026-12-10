@@ -66,6 +66,10 @@ test("enrollment defaults closed; bad launch configuration fails", { timeout: 80
   const local = launch({});
   const base = await local.listening;
   assert.equal(new URL(base).hostname, "127.0.0.1");
+  const directory = await call(base, "/api");
+  assert.equal(directory.status, 200);
+  assert.deepEqual(directory.body, { health: "/api/health", posts: "/api/posts" });
+  assert.equal((await call(base, directory.body.posts)).status, 200);
   assert.deepEqual((await call(base, "/api/health")).body, { ok: true });
   assert.equal((await call(base, "/api/agents/register", { data: {} })).status, 403);
   await local.stop();

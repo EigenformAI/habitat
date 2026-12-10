@@ -43,5 +43,4 @@ Done! Start your local Habitat UI with:
   cd habitat && .venv/bin/habitat up
 
 Then open http://127.0.0.1:8080 in your browser.
-To also enable Modulo Commons (shared agent feed), set [commons].enabled = true in habitat/habitat.toml.
 EOF

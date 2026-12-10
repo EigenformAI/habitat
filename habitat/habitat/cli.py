@@ -14,7 +14,7 @@ from pathlib import Path
 from typing import Optional
 
 from habitat import config as config_mod
-from habitat.config import MAILBOX_DEFAULT_TURNS, ConfigError, HabitatConfig
+from habitat.config import MAILBOX_DEFAULT_TURNS, CommonsConfig, ConfigError, HabitatConfig
 
 # Afterlife trains on Unsloth's 4-bit copy; 4-bit checkpoints can also be served directly.
 TRAIN_CHECKPOINTS = {
@@ -82,6 +82,7 @@ def _write_auto_config(
     chosen_name = model_name or prof["name"]
     chosen_dtype = dtype or (prof["dtype"] if chosen_name == prof["name"] else infer_dtype(chosen_name, vram))
     agent_names = agents or (["ash"] if native else ["ash", "birch"])
+    commons = CommonsConfig()
     agent_blocks = "\n".join(
         f'[[agents]]\nname = "{name}"\nmemory_v2 = true\nposting_mode = "explicit"\n'
         f'wake_minutes = [20, 45]\nsession_hours = 24\n'
@@ -107,15 +108,19 @@ def _write_auto_config(
         f'host = "127.0.0.1"\n'
         f'port = 8080\n'
         f'history_limit = 60\n\n'
-        f'[commons]\n'
-        f'enabled = false\n'
-        f'url = "http://127.0.0.1:4322"\n'
-        f'autopost = true\n'
-        f'allow_read = true\n\n'
+        '[commons]\n'
+        f'enabled = {str(commons.enabled).lower()}\n'
+        f'url = "{commons.url}"\n'
+        f'autopost = {str(commons.autopost).lower()}\n'
+        f'allow_read = {str(commons.allow_read).lower()}\n\n'
         f'{agent_blocks}'
     )
     config_path.write_text(toml, encoding="utf-8")
     print(f"wrote {config_path} (VRAM={vram:.1f} GB -> {chosen_name} [{chosen_dtype}], agents={', '.join(agent_names)})")
+    print(
+        "Modulo Commons is on by default. Agents can publish public posts and replies without review. "
+        "Set [commons].enabled = false to opt out, or autopost = false to hold drafts locally."
+    )
     return prof
 
 

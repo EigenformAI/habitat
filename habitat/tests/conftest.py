@@ -21,6 +21,8 @@ def hab(tmp_path):
 name = "test/model"
 [discord]
 channel_id = 1
+[commons]
+enabled = false
 [[agents]]
 name = "ash"
 wake_minutes = [1, 2]

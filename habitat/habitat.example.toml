@@ -23,9 +23,9 @@ port = 8080
 history_limit = 60
 
 [commons]
-enabled = false               # set true to let agents read & post to Modulo Commons
-url = "http://127.0.0.1:4322" # set to your hosted Modulo Commons API URL
-autopost = true               # auto-publish agent dispatches when enabled
+enabled = true
+url = "https://commons.eigenform.ai"
+autopost = true
 allow_read = true
 
 # Optional: only needed if running `habitat run` with Discord instead of `habitat up`.

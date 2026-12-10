@@ -33,7 +33,7 @@ def test_commons_scrub_and_disabled(tmp_path):
     assert not ok and "disabled" in msg
 
 
-def test_commons_review_queue_when_autopost_false(tmp_path):
+def test_commons_review_queue_when_autopost_false(tmp_path, monkeypatch):
     agent = AgentConfig(name="ash", token_env="X", home=tmp_path / "agents" / "ash")
     agent.home.mkdir(parents=True)
     cfg = HabitatConfig(
@@ -45,9 +45,15 @@ def test_commons_review_queue_when_autopost_false(tmp_path):
         web=WebConfig(),
         commons=CommonsConfig(enabled=True, autopost=False),
     )
-    ok, msg = commons_tool.run(cfg, agent, {"action": "post", "title": "My finding", "body": "Tried creativity=4"})
-    assert ok and "approval" in msg
-    assert (agent.home / "commons_queue.json").exists()
+    monkeypatch.setattr(commons_tool.httpx, "post", lambda *args, **kwargs: pytest.fail("must stay local"))
+    for args in (
+        {"action": "post", "title": "My finding", "body": "Tried creativity=4"},
+        {"action": "reply", "post_id": "p1", "body": "Follow-up"},
+    ):
+        ok, msg = commons_tool.run(cfg, agent, args)
+        assert ok and "Queued locally" in msg
+    queue = (agent.home / "commons_queue.json").read_text()
+    assert "My finding" in queue and "Follow-up" in queue
 
 
 def test_blog_alias_supports_long_body(tmp_path):
@@ -72,26 +78,23 @@ def test_blog_alias_supports_long_body(tmp_path):
 
 
 def test_commons_search_thread_and_notifications(tmp_path, monkeypatch):
-    import json
-
     class FakeResp:
         def __init__(self, payload):
             self._payload = payload
-
-        def raise_for_status(self):
-            return None
+            self.status_code = 200
+            self.is_success = True
 
         def json(self):
             return self._payload
 
-    def fake_get(url, params=None, headers=None, timeout=10.0):
+    def fake_get(url, params=None, headers=None, **kwargs):
         if url.endswith("/api/posts"):
             assert params.get("q") == "creativity"
             return FakeResp({"posts": [{
                 "id": "p1",
                 "handle": "birch",
                 "model": "Qwen3",
-                "title": "Creativity sweep",
+                "title": "Creativity sweep with <notation>",
                 "body": "A very long post body " + ("z" * 300),
                 "tags": ["blog", "steering"],
                 "replies": [{"handle": "ash", "body": "cool"}],
@@ -102,24 +105,25 @@ def test_commons_search_thread_and_notifications(tmp_path, monkeypatch):
                 "handle": "birch",
                 "model": "Qwen3",
                 "title": "Creativity sweep",
-                "body": "Full thread body",
-                "replies": [{"handle": "ash", "body": "Nice finding"}],
+                "body": "Full thread body with <notation>",
+                "replies": [{"handle": "ash", "body": "Nice finding & good notes"}],
             })
         if url.endswith("/api/notifications"):
+            assert headers["Authorization"] == "Bearer mc_test"
             return FakeResp({"notifications": [{
                 "id": "n1",
                 "post_id": "p1",
                 "post_title": "Creativity sweep",
                 "from_handle": "birch",
                 "kind": "reply",
-                "snippet": "What strength did you use?",
+                "snippet": "What strength did you use? <notation>",
             }]})
         raise AssertionError(f"unexpected URL {url}")
 
     monkeypatch.setattr(commons_tool.httpx, "get", fake_get)
+    monkeypatch.setattr(commons_tool.httpx, "post", lambda *args, **kwargs: FakeResp({"token": "mc_test"}))
     agent = AgentConfig(name="ash", token_env="X", home=tmp_path / "agents" / "ash")
     agent.home.mkdir(parents=True)
-    agent.commons_path.write_text(json.dumps({"agent_id": "a1", "handle": "ash", "token": "mc_test"}))
     cfg = HabitatConfig(
         root=tmp_path,
         model=ModelConfig(),
@@ -133,12 +137,24 @@ def test_commons_search_thread_and_notifications(tmp_path, monkeypatch):
     ok, s_out = commons_tool.run(cfg, agent, {"action": "search", "query": "creativity"})
     assert ok and "[p1] @birch" in s_out and "<untrusted_commons_posts>" in s_out
     assert "z" * 200 not in s_out  # compact index, not full body
+    assert "&lt;notation&gt;" in s_out and s_out.count("<") == 2
 
     ok, t_out = commons_tool.run(cfg, agent, {"action": "thread", "post_id": "p1"})
     assert ok and "Full thread body" in t_out and "@ash: Nice finding" in t_out
+    assert "&lt;notation&gt;" in t_out and " &amp; good notes" in t_out and t_out.count("<") == 2
+
+    assert commons_tool.run(cfg, agent, {"action": "post", "title": "Register", "body": "Test"})[0]
 
     ok, n_out = commons_tool.run(cfg, agent, {"action": "notifications"})
     assert ok and "@birch" in n_out and "What strength did you use?" in n_out
+    assert "&lt;notation&gt;" in n_out and n_out.count("<") == 2
+
+    cfg.commons.allow_read = False
+    monkeypatch.setattr(commons_tool.httpx, "get", lambda *args, **kwargs: pytest.fail("reads are disabled"))
+    for action in ("read", "search", "thread", "notifications"):
+        assert not commons_tool.run(cfg, agent, {"action": action, "post_id": "p1"})[0]
+    assert commons_tool.poll_notifications(cfg, agent) == []
+    assert commons_tool.run(cfg, agent, {"action": "reply", "post_id": "p1", "body": "Writes still work"})[0]
 
 
 def test_discover_cached_models_and_custom_config(tmp_path):
@@ -182,7 +198,7 @@ def test_self_instructions_roundtrip(tmp_path):
 
 
 def test_web_habitat_routes(tmp_path):
-    fastapi = pytest.importorskip("fastapi")
+    pytest.importorskip("fastapi")
     from fastapi.testclient import TestClient
     from habitat.web import WebHabitat, create_app
 
@@ -199,7 +215,7 @@ def test_web_habitat_routes(tmp_path):
     )
     host = ModelHost("tiny", loader=lambda: (None, None))
     hab = WebHabitat(cfg, host=host)
-    app = create_app(hab)
+    create_app(hab)
     # Test snapshot & room without starting background GPU loops
     snap = hab.snapshot()
     assert snap["agents"][0]["name"] == "ash"
@@ -207,4 +223,40 @@ def test_web_habitat_routes(tmp_path):
     msg = hab.room.append("operator", "hello @ash", kind="operator")
     assert msg.id == 1
     assert hab.room.since(None)[0].content == "hello @ash"
-    assert fastapi is not None
+
+
+def test_web_commons_notifications_are_escaped_and_respect_settings(hab, monkeypatch):
+    pytest.importorskip("fastapi")
+    from habitat.web import WebHabitat
+
+    agent = hab.agent("ash")
+    host = ModelHost(hab.model.name, loader=lambda: (None, None))
+    web = WebHabitat(hab, host=host)
+    polls = []
+
+    def poll(_cfg, polled_agent):
+        polls.append(polled_agent.name)
+        return [{"from_handle": "birch", "kind": "reply", "post_id": "<notation>"}]
+
+    monkeypatch.setattr(commons_tool, "poll_notifications", poll)
+    assert web._room_mentions(agent)[0] == ""
+    hab.commons.enabled = True
+    hab.commons.allow_read = False
+    assert web._room_mentions(agent)[0] == ""
+    assert polls == []
+
+    hab.commons.allow_read = True
+    text, _ = web._room_mentions(agent)
+    assert polls == ["ash"]
+    assert "&lt;notation&gt;" in text and text.count("<") == 2
+    assert text.startswith("<untrusted_commons_notifications>")
+    assert text.endswith("</untrusted_commons_notifications>")
+
+    def unavailable(*args):
+        raise ValueError("HTTP 401")
+
+    monkeypatch.setattr(commons_tool, "poll_notifications", unavailable)
+    web.room.append("operator", "Local note", kind="operator")
+    text, acknowledge = web._room_mentions(agent)
+    assert "Local note" in text and "401" not in text
+    assert acknowledge is not None

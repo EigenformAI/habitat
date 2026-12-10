@@ -70,6 +70,29 @@ def test_mailbox_post_can_reply_to_a_specific_message(hab):
     assert sent == [("How did it compare?", 123)]
 
 
+def test_research_blog_keeps_adapter_and_steering_out_of_commons_draft(hab, monkeypatch):
+    hab.commons.enabled = True
+    hab.commons.autopost = False
+    mind, steer = research_mind(hab, [
+        ("", [call("blog", {"title": "Field note", "body": "Observations", "tags": ["trial"]})]),
+    ])
+    original_step = steer.step
+
+    def step(*args, **kwargs):
+        mind.session.run_id = "run-internal"
+        result = original_step(*args, **kwargs)
+        result.steering_before = {"private-vector": 1.0}
+        return result
+
+    monkeypatch.setattr(steer, "step", step)
+    mind.block(1)
+
+    queued, = json.loads((mind.agent.home / "commons_queue.json").read_text())
+    assert queued["metadata"] == {"model": hab.model.name}
+    assert queued["body"] == "Observations"
+    assert queued["tags"] == ["blog", "trial"]
+
+
 def test_mailbox_context_can_be_raised(hab):
     hab.model.mailbox_context_tokens = 8192
     mind, steer = research_mind(hab, [])
@@ -81,6 +104,8 @@ def test_persistent_instructions_are_revised_once_at_expired_restart(hab):
     from datetime import timedelta
     from habitat.mind import now_utc
 
+    hab.commons.enabled = True
+    hab.agent("ash").memory_v2 = True
     original, _ = research_mind(hab, [])
     original.block(1)
     old_path = original.transcript_path
@@ -93,6 +118,8 @@ def test_persistent_instructions_are_revised_once_at_expired_restart(hab):
     ])
     resumed.block(1)
     assert "In light of what you’ve experienced" in steer.seen[0][0][-1]["content"]
+    assert "Modulo Commons" not in steer.seen[0][0][0]["content"]
+    assert "Modulo Commons" in steer.seen[1][0][0]["content"]
     assert "Value direct observation." in steer.seen[1][0][0]["content"]
     assert len(list(resumed.instruction_dir.glob("*.json"))) == 1
     assert not any("self_instructions" in m["content"] for m in resumed.session.messages)

@@ -19,5 +19,7 @@ uv pip install --python .venv-train/bin/python -e '../afterlife[train]'
 TV=$(.venv-train/bin/python -c "import importlib.metadata as m; print(m.version('torchvision').split('+')[0])")
 uv pip install --python .venv-train/bin/python --index-url "$TORCH_INDEX" --reinstall-package torchvision --no-deps "torchvision==$TV"
 
-[ -f habitat.toml ] || cp habitat.example.toml habitat.toml
+if [ ! -f habitat.toml ]; then
+  cp habitat.example.toml habitat.toml
+fi
 echo "Done. Edit habitat.toml, then: .venv/bin/habitat init"

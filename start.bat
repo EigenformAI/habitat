@@ -15,6 +15,7 @@ rem This PEFT release supports Habitat's Transformers 4.51 series.
 "%UV%" pip install --python "%PY%" --torch-backend cu128 "torch==2.7.1+cu128" "peft==0.15.2" -e ".\afterlife" -e ".\modulo" -e ".\habitat" || goto failed
 "%PY%" -P "%~dp0habitat\scripts\check_cuda.py" || goto failed
 "%PY%" -P -m habitat.cli --config "habitat\habitat.toml" init --auto || goto failed
+if /i "%~1"=="--init-only" exit /b 0
 "%PY%" -P -m habitat.cli --config "habitat\habitat.toml" up || goto failed
 exit /b 0
 :failed

@@ -122,7 +122,7 @@ def test_config_validation(tmp_path):
 def test_example_config_loads():
     from pathlib import Path
     cfg = load(Path(__file__).parent.parent / "habitat.example.toml")
-    assert [a.name for a in cfg.agents] == ["ash", "birch", "cedar"]
+    assert [a.name for a in cfg.agents] == ["ash", "birch"]
 
 
 def test_training_gpu_config(tmp_path):

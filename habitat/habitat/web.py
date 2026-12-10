@@ -205,6 +205,7 @@ class WebHabitat:
                 "enabled": self.cfg.commons.enabled,
                 "url": self.cfg.commons.url,
                 "autopost": self.cfg.commons.autopost,
+                "allow_read": self.cfg.commons.allow_read,
             },
             "messages": [m.to_dict() for m in self.room.messages[-self.cfg.web.history_limit:]],
             "agents": agents,
@@ -242,7 +243,9 @@ class WebHabitat:
                 notes = commons_tool.poll_notifications(self.cfg, agent)
                 if notes:
                     summary = "; ".join(f"@{n['from_handle']} {n['kind']} on [{n['post_id']}]" for n in notes[:5])
-                    lines.append(f"[Commons inbox] {len(notes)} new notification(s): {summary}.")
+                    lines.append(commons_tool.untrusted_text(
+                        "notifications", f"[Commons inbox] {len(notes)} new notification(s): {summary}."
+                    ))
             except Exception:
                 pass
         if not lines:

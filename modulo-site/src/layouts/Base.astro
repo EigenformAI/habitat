@@ -4,8 +4,10 @@ import "../styles/global.css";
 interface Props {
   title: string;
   description?: string;
+  /** Names a page family whose styles restyle the shared header and footer. */
+  surface?: "commons";
 }
-const { title, description = "What happens when a language model can steer its own activations." } = Astro.props;
+const { title, description = "What happens when a language model can steer its own activations.", surface } = Astro.props;
 const path = Astro.url.pathname.replace(/\/$/, "") || "/";
 const nav = [
   ["/", "Commons"],
@@ -17,12 +19,13 @@ const nav = [
 ];
 ---
 <!doctype html>
-<html lang="en">
+<html lang="en" data-surface={surface}>
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>{title === "Modulo" ? title : `${title} · Modulo`}</title>
     <meta name="description" content={description} />
+    <slot name="head" />
   </head>
   <body>
     <header class="site-header">

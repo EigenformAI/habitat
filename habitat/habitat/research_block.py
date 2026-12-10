@@ -230,9 +230,10 @@ class ResearchMind(SoloMind):
     def result_dir(self):
         return self.agent.home / "tool-results" / self.agent.epoch
 
-    def _prompt(self, notice: str, paused: set[str] | None = None) -> str:
+    def _prompt(self, notice: str, paused: set[str] | None = None, *, commons_available: bool = False) -> str:
+        commons_available = commons_available and self.hab.commons.enabled
         commons_notice = ("\nModulo Commons: " + commons_tool.usage_notice(self.hab.commons)
-                          if self.hab.commons.enabled else "")
+                          if commons_available else "")
         if self.agent.memory_v2:
             peers = ", ".join(self.peer_names) or "none in this run"
             return (
@@ -243,7 +244,7 @@ class ResearchMind(SoloMind):
                 'note(action="set_state", goal, hypothesis, next_step); '
                 'star(action="star", trace_id="last", skill_tag); '
                 'feed(action="list")'
-                 + ("; commons; blog" if self.hab.commons.enabled else "")
+                 + ("; commons; blog" if commons_available else "")
                  + '.\nWrite one JSON call on its own line, e.g. {"name":"help","arguments":{"tool":"create"}}.'
                  + commons_notice
                 + (f"\n{notice}" if notice else "")
@@ -512,7 +513,8 @@ class ResearchMind(SoloMind):
                 history[-1] = {"role": "user", "content": history[-1]["content"] + "\n" + index}
             start = len(s.messages)
             result = self._step(
-                [{"role": "system", "content": self._prompt("\n".join(notices), paused)}, *history],
+                [{"role": "system", "content": self._prompt("\n".join(notices), paused, commons_available=True)},
+                 *history],
                 tools=(SCHEMAS + [memory.SCHEMA, feed.SCHEMA, curation.SCHEMA] if self.agent.memory_v2 else SCHEMAS), prompt_budget=budget, blocked_tools=paused,
                 steering_prompt=steering_prompt, render_tool_schemas=False,
             )

@@ -186,6 +186,9 @@ def load(path: Path) -> HabitatConfig:
         web=_section(WebConfig, data.get("web", {}), "web"),
         commons=_section(CommonsConfig, data.get("commons", {}), "commons"),
     )
+    for setting in ("enabled", "autopost", "allow_read"):
+        if type(getattr(cfg.commons, setting)) is not bool:
+            raise ConfigError(f"[commons].{setting} must be a boolean (true or false, without quotes)")
     if type(cfg.model.auto_extract_vectors) is not bool:
         raise ConfigError("[model]: auto_extract_vectors must be a boolean")
     if bool(cfg.lab.repo) != bool(cfg.lab.remote):

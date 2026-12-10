@@ -1,0 +1,11 @@
+*
+!Dockerfile
+!package.json
+!package-lock.json
+!astro.config.mjs
+!tsconfig.json
+!public/
+!src/
+!commons-*.mjs
+!deploy/
+!deploy/site.conf

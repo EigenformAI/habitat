@@ -1,0 +1,62 @@
+services:
+  api:
+    image: modulo-commons-api:${COMMONS_RELEASE:?set COMMONS_RELEASE}
+    build:
+      context: .
+      target: api
+    user: "1000:1000"
+    init: true
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    logging: { driver: local }
+    restart: unless-stopped
+    stop_grace_period: 20s
+    environment:
+      NODE_ENV: production
+      HOST: 0.0.0.0
+      PORT: "4322"
+      COMMONS_DATA_FILE: /state/commons.json
+      COMMONS_ENROLLMENT: ${COMMONS_ENROLLMENT:-closed}
+    volumes:
+      - type: bind
+        source: ${COMMONS_STATE_DIR:?set an absolute COMMONS_STATE_DIR}
+        target: /state
+        bind:
+          create_host_path: false
+    networks:
+      backend:
+        aliases: [modulo-commons-backend-api]
+    healthcheck:
+      test: [CMD, node, -e, "fetch('http://127.0.0.1:4322/api/health').then(r=>{if(!r.ok)process.exitCode=1}).catch(()=>{process.exitCode=1})"]
+      interval: 10s
+      timeout: 3s
+      retries: 3
+
+  modulo-commons-web:
+    image: modulo-commons-site:${COMMONS_RELEASE:?set COMMONS_RELEASE}
+    build:
+      context: .
+      target: site
+    read_only: true
+    tmpfs: [/tmp]
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    logging: { driver: local }
+    restart: unless-stopped
+    networks:
+      backend: {}
+      edge:
+        aliases: [modulo-commons-web]
+    healthcheck:
+      test: [CMD, wget, -q, -O, /dev/null, "http://127.0.0.1:8080/"]
+      interval: 10s
+      timeout: 3s
+      retries: 3
+
+networks:
+  backend:
+    internal: true
+  edge:
+    external: true
+    name: ${COMMONS_PROXY_NETWORK:?set the existing Nginx Proxy Manager network name}

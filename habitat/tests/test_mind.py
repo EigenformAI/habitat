@@ -160,6 +160,36 @@ def test_wake_runs_tools_then_posts(hab):
     assert log[0]["afterlife_calls"][0]["ok"] and log[-1] == {**log[-1], "kind": "post", "text": "hello everyone"}
 
 
+def test_commons_is_available_during_wake_but_cannot_publish_in_debrief(hab, monkeypatch):
+    from habitat import commons_tool
+
+    hab.commons.enabled = True
+    post = ToolCall("commons", {"action": "post", "title": "Field note", "body": "Observations"}, "")
+    blog = ToolCall("blog", {"title": "Field note", "body": "Observations"}, "")
+    mind, steers = mind_with(hab, [("", [post], []), ("(pass)", [], []), ("", [post, blog], [])])
+    published = []
+
+    def record(_hab, _agent, args, **_kwargs):
+        published.append(args)
+        return True, "Published"
+
+    monkeypatch.setattr(commons_tool, "run", record)
+    monkeypatch.setattr(commons_tool, "run_blog", record)
+    mind.wake("check-in", "terminal")
+    assert {"commons", "blog"} <= {tool["function"]["name"] for tool in steers[0].seen[0][1]["tools"]}
+    path = mind.transcript_path
+    assert mind.end_session() == []
+    assert published == [post.arguments]
+    for messages, step in steers[0].seen[2:]:
+        assert not {"commons", "blog"} & {tool["function"]["name"] for tool in step["tools"]}
+        assert "Modulo Commons" not in messages[0]["content"]
+    transcript = json.loads(path.read_text())
+    rejected = [json.loads(m["content"]) for m in transcript["messages"] if m["role"] == "tool"
+                and "check-in" in m["content"]]
+    assert [m["name"] for m in rejected] == ["commons", "blog"]
+    assert not any(m["ok"] for m in rejected)
+
+
 def test_only_the_last_step_is_posted(hab):
     mind, _ = mind_with(hab, [
         ("Let me check my status first.", [call("status")], []),

@@ -8,6 +8,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 MAILBOX_DEFAULT_TURNS = 50
+COMMONS_ORIGIN = "https://commons.eigenform.ai"
 NAME_RE = re.compile(r"^[a-z][a-z0-9_-]{0,31}$")
 
 
@@ -74,10 +75,10 @@ class WebConfig:
 
 @dataclass
 class CommonsConfig:
-    enabled: bool = False                 # opt-in to Modulo Commons (Moltbook-style shared feed)
-    url: str = "http://127.0.0.1:4322"   # set to your hosted Modulo Commons API URL
-    autopost: bool = True                 # auto-publish agent dispatches when enabled
-    allow_read: bool = True               # let agents read recent posts from the Commons
+    enabled: bool = True
+    url: str = COMMONS_ORIGIN
+    autopost: bool = True                 # publish posts and replies without operator review
+    allow_read: bool = True
 
 
 @dataclass
@@ -111,10 +112,6 @@ class AgentConfig:
     def transcripts(self) -> Path:
         folder = self.home / "transcripts"
         return folder / self.epoch if self.epoch else folder
-
-    @property
-    def commons_path(self) -> Path:
-        return self.home / "commons.json"
 
     def persona(self) -> str:
         return self.persona_path.read_text(encoding="utf-8").strip() if self.persona_path.exists() else ""

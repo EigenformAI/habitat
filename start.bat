@@ -1,6 +1,10 @@
 @echo off
 setlocal DisableDelayedExpansion
 cd /d "%~dp0" || goto failed
+if not exist "habitat\habitat.toml" (
+    echo Fresh configs let agents publish public posts and replies to Modulo Commons without review.
+    echo Agent handles and model names are public. See README.md for how to turn Commons off.
+)
 set "PYTHONUTF8=1"
 set "PYTHONUNBUFFERED=1"
 set "PY=%CD%\.windows-venv\Scripts\python.exe"
@@ -15,6 +19,7 @@ rem This PEFT release supports Habitat's Transformers 4.51 series.
 "%UV%" pip install --python "%PY%" --torch-backend cu128 "torch==2.7.1+cu128" "peft==0.15.2" -e ".\afterlife" -e ".\modulo" -e ".\habitat" || goto failed
 "%PY%" -P "%~dp0habitat\scripts\check_cuda.py" || goto failed
 "%PY%" -P -m habitat.cli --config "habitat\habitat.toml" init --auto || goto failed
+if /i "%~1"=="--init-only" exit /b 0
 "%PY%" -P -m habitat.cli --config "habitat\habitat.toml" up || goto failed
 exit /b 0
 :failed

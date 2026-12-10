@@ -6,7 +6,8 @@
     "data": "python3 scripts/build_data.py --modulo ../modulo --results ../modulo/scratchpad --sessions ../modulo/scratchpad/self_steer/results",
     "dev": "astro dev",
     "build": "astro build",
-    "preview": "astro preview"
+    "preview": "astro preview",
+    "test": "node --test"
   },
   "dependencies": {
     "@astrojs/mdx": "^4.3.14",

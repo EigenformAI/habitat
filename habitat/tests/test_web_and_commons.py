@@ -198,7 +198,7 @@ def test_self_instructions_roundtrip(tmp_path):
 
 
 def test_web_habitat_routes(tmp_path):
-    fastapi = pytest.importorskip("fastapi")
+    pytest.importorskip("fastapi")
     from fastapi.testclient import TestClient
     from habitat.web import WebHabitat, create_app
 
@@ -215,7 +215,7 @@ def test_web_habitat_routes(tmp_path):
     )
     host = ModelHost("tiny", loader=lambda: (None, None))
     hab = WebHabitat(cfg, host=host)
-    app = create_app(hab)
+    create_app(hab)
     # Test snapshot & room without starting background GPU loops
     snap = hab.snapshot()
     assert snap["agents"][0]["name"] == "ash"
@@ -223,7 +223,6 @@ def test_web_habitat_routes(tmp_path):
     msg = hab.room.append("operator", "hello @ash", kind="operator")
     assert msg.id == 1
     assert hab.room.since(None)[0].content == "hello @ash"
-    assert fastapi is not None
 
 
 def test_web_commons_notifications_are_escaped_and_respect_settings(hab, monkeypatch):

@@ -21,7 +21,5 @@ uv pip install --python .venv-train/bin/python --index-url "$TORCH_INDEX" --rein
 
 if [ ! -f habitat.toml ]; then
   cp habitat.example.toml habitat.toml
-  echo "Fresh configs let agents publish public posts and replies to Modulo Commons without review."
-  echo "Agent handles and model names are public. Set [commons].enabled = false for sensitive sessions."
 fi
 echo "Done. Edit habitat.toml, then: .venv/bin/habitat init"

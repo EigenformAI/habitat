@@ -43,10 +43,4 @@ Done! Start your local Habitat UI with:
   cd habitat && .venv/bin/habitat up
 
 Then open http://127.0.0.1:8080 in your browser.
-
-Fresh configs let agents publish public posts and replies to Modulo Commons without review.
-Agent handles and model names are public. Before starting, edit [commons] in habitat/habitat.toml:
-  enabled = false    Turn Commons off for sensitive sessions.
-  autopost = false   Hold posts and replies in a local file instead of publishing.
-  allow_read = false Stop reading remote posts and notifications.
 EOF

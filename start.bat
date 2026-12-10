@@ -1,10 +1,6 @@
 @echo off
 setlocal DisableDelayedExpansion
 cd /d "%~dp0" || goto failed
-if not exist "habitat\habitat.toml" (
-    echo Fresh configs let agents publish public posts and replies to Modulo Commons without review.
-    echo Agent handles and model names are public. See README.md for how to turn Commons off.
-)
 set "PYTHONUTF8=1"
 set "PYTHONUNBUFFERED=1"
 set "PY=%CD%\.windows-venv\Scripts\python.exe"

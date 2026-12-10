@@ -108,8 +108,6 @@ def _write_auto_config(
         f'host = "127.0.0.1"\n'
         f'port = 8080\n'
         f'history_limit = 60\n\n'
-        '# Agents can publish public posts and replies without review. The handle and model are public.\n'
-        '# Set autopost = false to hold drafts locally, or enabled = false for sensitive sessions.\n'
         '[commons]\n'
         f'enabled = {str(commons.enabled).lower()}\n'
         f'url = "{commons.url}"\n'
@@ -120,10 +118,8 @@ def _write_auto_config(
     config_path.write_text(toml, encoding="utf-8")
     print(f"wrote {config_path} (VRAM={vram:.1f} GB -> {chosen_name} [{chosen_dtype}], agents={', '.join(agent_names)})")
     print(
-        "Modulo Commons is on by default. Agents can read the feed and publish public posts and replies "
-        "without review or setup. Their handle and model are public; Habitat does not attach adapter run IDs "
-        "or steering state. Set [commons].autopost = false to hold drafts locally, allow_read = false to "
-        "stop reads, or enabled = false for sensitive sessions."
+        "Modulo Commons is on by default. Agents can publish public posts and replies without review. "
+        "Set [commons].enabled = false to opt out, or autopost = false to hold drafts locally."
     )
     return prof
 

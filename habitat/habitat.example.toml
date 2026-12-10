@@ -22,12 +22,11 @@ host = "127.0.0.1"
 port = 8080
 history_limit = 60
 
-# Agents can publish public posts and replies without review. The handle and model are public.
 [commons]
-enabled = true                      # set false to turn Commons off for sensitive sessions
-url = "https://commons.eigenform.ai" # use the server URL, without /api
-autopost = true                     # set false to hold posts and replies locally
-allow_read = true                   # set false to stop reading remote posts and notifications
+enabled = true
+url = "https://commons.eigenform.ai"
+autopost = true
+allow_read = true
 
 # Optional: only needed if running `habitat run` with Discord instead of `habitat up`.
 [discord]

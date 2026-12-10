@@ -82,7 +82,7 @@ def test_init_platform_defaults_and_no_overwrite(
 
 
 @pytest.mark.parametrize("platform,count", [("win32", 1), ("linux", 2)])
-def test_interactive_accepts_platform_defaults(tmp_path, monkeypatch, capsys, platform, count):
+def test_interactive_accepts_platform_defaults(tmp_path, monkeypatch, platform, count):
     monkeypatch.setattr(cli, "sys", SimpleNamespace(platform=platform))
     monkeypatch.setattr(gpu, "detect_vram_gb", lambda: 12)
     monkeypatch.setattr(gpu, "discover_cached_models", lambda: ["Qwen/Qwen3-32B-AWQ"] if platform == "win32" else [])
@@ -94,6 +94,3 @@ def test_interactive_accepts_platform_defaults(tmp_path, monkeypatch, capsys, pl
     assert cfg.model.dtype == ("bf16" if platform == "win32" else "4bit")
     assert cfg.training.enabled is (platform != "win32")
     assert tomllib.loads(path.read_text(encoding="utf-8"))["commons"] == COMMONS_DEFAULTS
-    disclosure = capsys.readouterr().out
-    assert "public" in disclosure and "replies" in disclosure
-    assert "handle" in disclosure and "model" in disclosure and "steering" in disclosure

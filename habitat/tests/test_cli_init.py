@@ -25,6 +25,16 @@ def test_commons_defaults_match_example_and_missing_section(tmp_path):
         assert vars(config.load(config_path).commons) == COMMONS_DEFAULTS
 
 
+@pytest.mark.parametrize("setting", ["enabled", "autopost", "allow_read"])
+def test_cli_rejects_quoted_commons_toggles(tmp_path, capsys, setting):
+    path = tmp_path / "habitat.toml"
+    original = f'[commons]\n{setting} = "false"\n'
+    path.write_text(original, encoding="utf-8")
+    assert cli.main(["--config", str(path), "init", "--auto"]) == 1
+    assert f"[commons].{setting} must be a boolean" in capsys.readouterr().err
+    assert path.read_text(encoding="utf-8") == original
+
+
 @pytest.mark.parametrize(
     "platform,vram,model,dtype,context,names,probe",
     [

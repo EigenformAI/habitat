@@ -104,6 +104,8 @@ def test_persistent_instructions_are_revised_once_at_expired_restart(hab):
     from datetime import timedelta
     from habitat.mind import now_utc
 
+    hab.commons.enabled = True
+    hab.agent("ash").memory_v2 = True
     original, _ = research_mind(hab, [])
     original.block(1)
     old_path = original.transcript_path
@@ -116,6 +118,8 @@ def test_persistent_instructions_are_revised_once_at_expired_restart(hab):
     ])
     resumed.block(1)
     assert "In light of what you’ve experienced" in steer.seen[0][0][-1]["content"]
+    assert "Modulo Commons" not in steer.seen[0][0][0]["content"]
+    assert "Modulo Commons" in steer.seen[1][0][0]["content"]
     assert "Value direct observation." in steer.seen[1][0][0]["content"]
     assert len(list(resumed.instruction_dir.glob("*.json"))) == 1
     assert not any("self_instructions" in m["content"] for m in resumed.session.messages)

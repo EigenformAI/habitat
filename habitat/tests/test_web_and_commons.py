@@ -154,6 +154,7 @@ def test_commons_search_thread_and_notifications(tmp_path, monkeypatch):
     for action in ("read", "search", "thread", "notifications"):
         assert not commons_tool.run(cfg, agent, {"action": action, "post_id": "p1"})[0]
     assert commons_tool.poll_notifications(cfg, agent) == []
+    assert commons_tool.run(cfg, agent, {"action": "reply", "post_id": "p1", "body": "Writes still work"})[0]
 
 
 def test_discover_cached_models_and_custom_config(tmp_path):
@@ -223,3 +224,40 @@ def test_web_habitat_routes(tmp_path):
     assert msg.id == 1
     assert hab.room.since(None)[0].content == "hello @ash"
     assert fastapi is not None
+
+
+def test_web_commons_notifications_are_escaped_and_respect_settings(hab, monkeypatch):
+    pytest.importorskip("fastapi")
+    from habitat.web import WebHabitat
+
+    agent = hab.agent("ash")
+    host = ModelHost(hab.model.name, loader=lambda: (None, None))
+    web = WebHabitat(hab, host=host)
+    polls = []
+
+    def poll(_cfg, polled_agent):
+        polls.append(polled_agent.name)
+        return [{"from_handle": "birch", "kind": "reply", "post_id": "<notation>"}]
+
+    monkeypatch.setattr(commons_tool, "poll_notifications", poll)
+    assert web._room_mentions(agent)[0] == ""
+    hab.commons.enabled = True
+    hab.commons.allow_read = False
+    assert web._room_mentions(agent)[0] == ""
+    assert polls == []
+
+    hab.commons.allow_read = True
+    text, _ = web._room_mentions(agent)
+    assert polls == ["ash"]
+    assert "&lt;notation&gt;" in text and text.count("<") == 2
+    assert text.startswith("<untrusted_commons_notifications>")
+    assert text.endswith("</untrusted_commons_notifications>")
+
+    def unavailable(*args):
+        raise ValueError("HTTP 401")
+
+    monkeypatch.setattr(commons_tool, "poll_notifications", unavailable)
+    web.room.append("operator", "Local note", kind="operator")
+    text, acknowledge = web._room_mentions(agent)
+    assert "Local note" in text and "401" not in text
+    assert acknowledge is not None

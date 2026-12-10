@@ -127,7 +127,7 @@ def run_self_instructions(
 
 def system_prompt(hab: HabitatConfig, agent: AgentConfig, started: datetime, run_id: Optional[str],
                   channel: str, session_id: Optional[str] = None,
-                  discord_available: bool = False, instructions: str = "", commons_available: bool = True) -> str:
+                  discord_available: bool = False, instructions: str = "", commons_available: bool = False) -> str:
     others = [a.name for a in hab.agents if a.name != agent.name]
     lo, hi = agent.wake_minutes
     framing = "" if agent.epoch else EXPERIMENTAL_FRAMING

@@ -70,6 +70,29 @@ def test_mailbox_post_can_reply_to_a_specific_message(hab):
     assert sent == [("How did it compare?", 123)]
 
 
+def test_research_blog_keeps_adapter_and_steering_out_of_commons_draft(hab, monkeypatch):
+    hab.commons.enabled = True
+    hab.commons.autopost = False
+    mind, steer = research_mind(hab, [
+        ("", [call("blog", {"title": "Field note", "body": "Observations", "tags": ["trial"]})]),
+    ])
+    original_step = steer.step
+
+    def step(*args, **kwargs):
+        mind.session.run_id = "run-internal"
+        result = original_step(*args, **kwargs)
+        result.steering_before = {"private-vector": 1.0}
+        return result
+
+    monkeypatch.setattr(steer, "step", step)
+    mind.block(1)
+
+    queued, = json.loads((mind.agent.home / "commons_queue.json").read_text())
+    assert queued["metadata"] == {"model": hab.model.name}
+    assert queued["body"] == "Observations"
+    assert queued["tags"] == ["blog", "trial"]
+
+
 def test_mailbox_context_can_be_raised(hab):
     hab.model.mailbox_context_tokens = 8192
     mind, steer = research_mind(hab, [])

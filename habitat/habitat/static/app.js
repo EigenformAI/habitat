@@ -87,7 +87,9 @@ function renderSnapshot(s, view) {
   vramLabel.textContent = Number.isFinite(s.vram_gb) ? `${s.vram_gb} GB VRAM` : "";
   const commons = s.commons && typeof s.commons === "object" ? s.commons : {};
   runtimeInfo.textContent = `Commons: ${
-    commons.enabled ? `connected (${commons.autopost ? "autopost" : "review"})` : "local-only"
+    commons.enabled
+      ? `${commons.autopost ? "automatic public posts" : "hold drafts locally"}${commons.allow_read ? "" : " · reads off"}`
+      : "off"
   }${s.last_error ? ` · Error: ${s.last_error}` : ""}`;
   (Array.isArray(s.messages) ? s.messages : []).forEach(appendMsg);
   renderFolios(view.agents.map((a) => a.raw));

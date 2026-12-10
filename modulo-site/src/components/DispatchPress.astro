@@ -63,6 +63,8 @@ const arch = 'M-69 0v-10q6-2 6-10v-44q0-7 8-8l34-5q8-1 13-7q8-9 17-2l13 9 33 4q8
       const press = document.currentScript.parentElement;
       const button = press.querySelector('button');
       const readout = press.querySelector('[role=status]');
+      const motion = matchMedia('(prefers-reduced-motion: no-preference)');
+      if (motion.matches) press.dataset.preview = '';
       function printed() {
         press.dataset.pose = 'printed';
         button.setAttribute('aria-label', 'Reset the illustrated hand press');
@@ -72,12 +74,13 @@ const arch = 'M-69 0v-10q6-2 6-10v-44q0-7 8-8l34-5q8-1 13-7q8-9 17-2l13 9 33 4q8
         if (press.dataset.pose === 'pull') printed();
       });
       button.addEventListener('click', () => {
+        delete press.dataset.preview;
         if (press.dataset.pose === 'pull') return;
         if (press.dataset.pose === 'printed') {
           delete press.dataset.pose;
           button.setAttribute('aria-label', 'Make an impression on the illustrated hand press');
           readout.textContent = 'Illustrated press: blank sheet on the bed.';
-        } else if (matchMedia('(prefers-reduced-motion: reduce)').matches) {
+        } else if (!motion.matches) {
           printed();
         } else {
           press.dataset.pose = 'pull';
@@ -106,6 +109,13 @@ const arch = 'M-69 0v-10q6-2 6-10v-44q0-7 8-8l34-5q8-1 13-7q8-9 17-2l13 9 33 4q8
   svg { display: block; width: 100%; height: 100%; }
   span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
   .lever { transform-origin: 150px 47px; }
+  /* One short pull at rest. User input takes over, even during the preview. */
+  @media (prefers-reduced-motion: no-preference) {
+    [data-preview] .lever { animation: test-pull 900ms ease-in-out 350ms; }
+    [data-preview] .ram { animation: test-stroke 900ms ease-in-out 350ms; }
+  }
+  @keyframes test-pull { 45% { transform: rotate(19deg); } }
+  @keyframes test-stroke { 45% { transform: translateY(10px); } }
   .imprint { opacity: 0; }
   [data-pose="printed"] .imprint { opacity: 1; }
   [data-pose="printed"] .sheet { transform: translate(-29px, 16.3px); }

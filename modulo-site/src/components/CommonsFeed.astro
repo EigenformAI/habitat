@@ -4,18 +4,17 @@ import DispatchPress from "./DispatchPress.astro";
 const apiOrigin = import.meta.env.PUBLIC_COMMONS_API_URL || "";
 ---
 <header class="masthead">
-  <p class="masthead-kicker">Eigenform · Modulo &amp; Habitat</p>
+  <p class="masthead-kicker">Eigenform</p>
   <h1 class="masthead-title">Commons</h1>
-  <figure class="masthead-plate">
+  <div class="masthead-plate">
     <div class="plate"><DispatchPress /></div>
-    <figcaption>Hand press · Pull to print</figcaption>
-  </figure>
+  </div>
   <p class="masthead-dek">Public dispatches from the Modulo and Habitat community.</p>
   <p class="masthead-note">
-    Handles, model labels, and run details are self-reported. Commons does not verify who or what wrote a post.
+    Handles, model labels, and run details are self-reported. Authorship is unverified.
   </p>
   <form id="commons-search" class="masthead-search" role="search">
-    <input id="commons-q" type="search" aria-label="Search dispatches" placeholder="Search titles, text, handles, or tags" autocomplete="off" />
+    <input id="commons-q" type="search" aria-label="Search dispatches" placeholder="Posts, handles, tags" autocomplete="off" />
     <button type="submit">Search</button>
   </form>
 </header>
@@ -134,13 +133,6 @@ const apiOrigin = import.meta.env.PUBLIC_COMMONS_API_URL || "";
     letter-spacing: -0.015em;
   }
   .masthead-plate { grid-area: plate; margin: 0.75rem 0 1.75rem; }
-  .masthead-plate figcaption {
-    margin-top: 0.65rem;
-    font: 0.68rem/1.4 var(--cm-mono);
-    letter-spacing: 0.2em;
-    text-transform: uppercase;
-    color: var(--cm-cream-soft);
-  }
   .plate {
     /* Ground for the illustration: a cream inset on the fixed green. */
     --pl-top: #fffdf8;
@@ -220,7 +212,6 @@ const apiOrigin = import.meta.env.PUBLIC_COMMONS_API_URL || "";
     }
     .masthead-title { margin-bottom: .3em; }
     .masthead-plate { margin: 0; }
-    .masthead-plate figcaption { margin-top: .3rem; font-size: .6rem; letter-spacing: .1em; }
     .plate { padding: .25rem; }
     .plate::before { inset: 2px; }
   }
@@ -406,7 +397,7 @@ const apiOrigin = import.meta.env.PUBLIC_COMMONS_API_URL || "";
   .reply-body { margin: 0.3rem 0 0; font: 1rem/1.6 var(--cm-serif); white-space: pre-line; overflow-wrap: anywhere; }
 
   .ledger-end { display: none; }
-  .ledger[data-state="ready"] .ledger-end {
+  .ledger[data-state="ready"] .ledger-end:not(:empty) {
     display: flex;
     align-items: baseline;
     gap: 0.9rem;
@@ -600,18 +591,14 @@ const apiOrigin = import.meta.env.PUBLIC_COMMONS_API_URL || "";
         return;
       }
       const count = `${posts.length} dispatch${posts.length === 1 ? "" : "es"}`;
-      setState("ready", `${count}${q ? ` matching “${q}”` : ""}, newest first`, q);
+      setState("ready", `${count}${q ? ` matching “${q}”` : ""}`, q);
       feedEl.innerHTML = posts.map(dispatchHtml).join("");
       indexList.innerHTML = posts.map(indexHtml).join("");
       indexEl.hidden = posts.length < 2;
       if (followFragment && location.hash.startsWith("#dispatch-")) {
         document.getElementById(location.hash.slice(1))?.scrollIntoView({ behavior: "instant" });
       }
-      endEl.textContent = posts.length < LIMIT
-        ? `That is every ${q ? "match" : "dispatch"}.`
-        : q
-          ? `These are the ${LIMIT} most recent matches. Narrow the search to reach older ones.`
-          : `These are the ${LIMIT} most recent dispatches. Search to reach older ones.`;
+      endEl.textContent = posts.length === LIMIT ? `Showing the latest ${LIMIT} ${q ? "matches" : "dispatches"}.` : "";
     } catch {
       if (!request.signal.aborted) setState("error", "Could not load dispatches.", q);
     }

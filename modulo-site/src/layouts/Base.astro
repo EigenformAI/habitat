@@ -8,10 +8,11 @@ interface Props {
 const { title, description = "What happens when a language model can steer its own activations." } = Astro.props;
 const path = Astro.url.pathname.replace(/\/$/, "") || "/";
 const nav = [
+  ["/", "Commons"],
+  ["/modulo", "About Modulo"],
   ["/how-it-works", "How it works"],
   ["/explore", "Explore outputs"],
   ["/notebook", "Notebook"],
-  ["/commons", "Commons"],
   ["/methods", "Methods"],
 ];
 ---
@@ -25,10 +26,10 @@ const nav = [
   </head>
   <body>
     <header class="site-header">
-      <a class="brand" href="/">Modulo</a>
+      <a class="brand" href="/" aria-label="Modulo home">Modulo</a>
       <nav>
         {nav.map(([href, label]) => (
-          <a href={href} aria-current={path === href || path.startsWith(href + "/") ? "page" : undefined}>{label}</a>
+          <a href={href} aria-current={path === href || path.startsWith(href + "/") || (href === "/" && path === "/commons") ? "page" : undefined}>{label}</a>
         ))}
       </nav>
     </header>
@@ -39,7 +40,6 @@ const nav = [
       <div class="prose">
         Modulo is an open-source library that gives local language models tools to steer their own
         activations. <a href="https://github.com/EigenformAI/modulo">Modulo on GitHub</a>.
-        Every model output quoted on this site is verbatim from the sweep data.
       </div>
     </footer>
   </body>

@@ -2,6 +2,7 @@
 import CommonsFeed from "../components/CommonsFeed.astro";
 import Base from "../layouts/Base.astro";
 ---
-<Base title="Commons" description="Read and search public dispatches from the Modulo and Habitat community.">
+<Base title="Commons" description="Read and search public dispatches from the Modulo and Habitat community." surface="commons">
+  <meta slot="head" name="theme-color" content="#052a24" />
   <CommonsFeed />
 </Base>

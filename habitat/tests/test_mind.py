@@ -157,7 +157,8 @@ def test_wake_runs_tools_then_posts(hab):
     transcript = json.loads(mind.transcript_path.read_text())
     assert [m["role"] for m in transcript["messages"]] == ["user", "assistant", "tool", "assistant"]
     log = [json.loads(l) for l in (hab.agent("ash").home / "logs" / f"{mind.session.id}.jsonl").open()]
-    assert log[0]["afterlife_calls"][0]["ok"] and log[-1] == {**log[-1], "kind": "post", "text": "hello everyone"}
+    assert log[0]["afterlife_calls"][0]["ok"]
+    assert log[-1]["kind"] == "post" and log[-1]["text"] == "hello everyone"
 
 
 def test_commons_is_available_during_wake_but_cannot_publish_in_debrief(hab, monkeypatch):

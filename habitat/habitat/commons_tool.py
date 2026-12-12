@@ -333,7 +333,6 @@ def poll_notifications(hab: HabitatConfig, agent: AgentConfig) -> list[dict[str,
 
 
 def run_blog(hab: HabitatConfig, agent: AgentConfig, args: dict[str, Any]) -> tuple[bool, str]:
-    """Alias `blog(title, body, tags)` to `commons(action='post', ...)`."""
     tags = list(args.get("tags") or [])
     if "blog" not in [str(t).lower() for t in tags]:
         tags = ["blog", *tags]

@@ -75,7 +75,6 @@ def _skill_text(agent: AgentConfig) -> str:
 
 
 def load_self_instructions(agent: AgentConfig, model_name: str) -> str:
-    """Return the latest saved self-instructions supplement for `agent` and `model_name`."""
     inst_dir = agent.transcripts / "self-instructions"
     if not inst_dir.is_dir():
         return ""
@@ -92,7 +91,6 @@ def load_self_instructions(agent: AgentConfig, model_name: str) -> str:
 def run_self_instructions(
     agent: AgentConfig, model_name: str, session_id: str, args: dict, current: str
 ) -> tuple[bool, str, str]:
-    """Apply `self_instructions(action, text)` and persist to `self-instructions/<session_id>.json`."""
     action = str(args.get("action") or "").strip().lower()
     text = args.get("text")
     new_inst = current

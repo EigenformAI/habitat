@@ -293,8 +293,6 @@ class Habitat:
         except Exception:  # noqa: BLE001
             log.exception("couldn't announce training")
 
-    # -- main -----------------------------------------------------------------------
-
     async def run(self) -> None:
         self.loop = asyncio.get_running_loop()
         tokens = {a.name: a.token() for a in self.cfg.agents}

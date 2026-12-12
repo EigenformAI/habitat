@@ -168,7 +168,6 @@ class SoloMind(Mind):
                     "the transcript is saved to be read later.\n"
                     f"Steering for your next turn:\n{s.steer.status()}\nThis turn is yours.")})
 
-        # The other optional instruments live outside the core turns; only the bench is offered there too.
         note = ("[status] This private block has ended. Nothing is posted to Discord. "
                 "If useful, revise your notes, request a blinded comparison, search public "
                 "literature, consult your private vector library, or rest. None is required. "

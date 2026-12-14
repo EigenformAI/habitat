@@ -199,7 +199,6 @@ def test_self_instructions_roundtrip(tmp_path):
 
 def test_web_habitat_routes(tmp_path):
     pytest.importorskip("fastapi")
-    from fastapi.testclient import TestClient
     from habitat.web import WebHabitat, create_app
 
     agent = AgentConfig(name="ash", token_env="X", home=tmp_path / "agents" / "ash")
@@ -216,7 +215,6 @@ def test_web_habitat_routes(tmp_path):
     host = ModelHost("tiny", loader=lambda: (None, None))
     hab = WebHabitat(cfg, host=host)
     create_app(hab)
-    # Test snapshot & room without starting background GPU loops
     snap = hab.snapshot()
     assert snap["agents"][0]["name"] == "ash"
     assert snap["model"]["name"] == "tiny"

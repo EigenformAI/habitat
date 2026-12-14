@@ -39,7 +39,6 @@ def detect_vram_gb() -> float:
 
 
 def recommend_profile(vram_gb: float) -> dict[str, Any]:
-    """Choose a model + memory budget for the detected GPU VRAM."""
     if vram_gb >= 20.0:
         return {
             "tier": "24gb+",
@@ -80,7 +79,6 @@ def discover_cached_models(hf_home: Optional[Path] = None) -> list[str]:
 
 
 def infer_dtype(model_name: str, vram_gb: float) -> str:
-    """Pick a sensible dtype for a user-chosen model and GPU VRAM."""
     low = model_name.lower()
     if "awq" in low:
         return "fp16"

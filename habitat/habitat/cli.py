@@ -1,4 +1,3 @@
-"""habitat init | run | solo | mailbox | artifacts | chat AGENT | train-now | status"""
 from __future__ import annotations
 
 import argparse
@@ -215,7 +214,6 @@ def cmd_init(args) -> int:
 
 
 def cmd_up(args) -> int:
-    """Start the local web UI and agent loop (no Discord needed)."""
     import uvicorn
     from habitat.web import WebHabitat, create_app
     cfg = _load(args)

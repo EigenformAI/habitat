@@ -101,7 +101,6 @@ def test_training_unloads_and_next_job_reloads(host):
 
 
 def test_jobs_never_overlap(host):
-    import threading
     import time
     broker = Broker(host)
     running, overlaps = [], []
@@ -114,5 +113,5 @@ def test_jobs_never_overlap(host):
         running.pop()
     futures = [broker._pool.submit(broker._wrap, "x", job) for _ in range(5)]
     [f.result() for f in futures]
-    assert not overlaps and threading.active_count() >= 1
+    assert not overlaps
     broker.shutdown()

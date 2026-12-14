@@ -91,7 +91,6 @@ class LocalRoom:
 
 
 def _agent_telemetry(agent: AgentConfig) -> dict[str, Any]:
-    """Read latest steering state, created vectors, and recent tool marginalia from the active session log."""
     out: dict[str, Any] = {"steering": {}, "adapter": None, "wake": 0, "created_vectors": [], "recent_calls": []}
     solo_dir = agent.home / "solo-logs" / agent.epoch
     logs_dir = agent.home / "logs"

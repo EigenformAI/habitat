@@ -69,7 +69,6 @@ def test_shared_lab_feed_publish_digest_and_replicate(tmp_path: Path):
     assert ok
     cid = json.loads(pub_res)["card_id"]
 
-    # Birch sees digest of Ash's card; Ash does not see her own card as unseen.
     assert feed.pending_digest(root, "ash", set())[0] == ""
     digest, unseen = feed.pending_digest(root, "birch", set())
     assert cid in digest and unseen == [cid]
@@ -276,7 +275,6 @@ def test_star_rejects_empty_reason_and_caps_numbered_tag_family(tmp_path: Path):
         )
         traces.append(tr["trace_id"])
 
-    # Empty / short reason rejected
     ok, msg = curation.run_star_tool(home, {"action": "star", "trace_id": traces[0], "skill_tag": "ref", "reason": ""})
     assert not ok and "reason" in msg
 
@@ -366,11 +364,9 @@ def test_star_revert_adapter_and_post_consolidation_unstar(tmp_path: Path):
     afterlife(store_root, "init")
     store = Store(store_root)
 
-    # Simulate an active LoRA
     store.write_json(store.active_path, {"run_id": "run-bad-vibe"})
     assert store.active().get("run_id") == "run-bad-vibe"
 
-    # Agent safewords out
     ok, res = curation.run_star_tool(home, {"action": "revert_adapter", "reason": "made me too rigid"}, store_root=store_root)
     assert ok and "run-bad-vibe" in res
     assert store.active().get("run_id") is None

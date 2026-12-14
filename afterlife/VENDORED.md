@@ -11,6 +11,13 @@
 | `trainer/asft.py`, `trainer/asft_trainer.py` | `src/train/asft.py`, `src/train/asft_trainer.py` (themselves adapted from unslothai/unsloth PR #4239; see `ASFT_SOURCE_COMMIT`) |
 | `trainer/dft_fused.py` | `src/train/dft_fused.py` |
 
+`trainer/asft.py` and `trainer/asft_trainer.py` are adapted from Unsloth, which is
+licensed under Apache-2.0. Keep the Unsloth copyright header at the top of both files
+when porting changes.
+
+`trainer/dft_fused.py` includes code adapted from unsloth-zoo and is licensed under
+AGPL-3.0-or-later ([full text](LICENSES/AGPL-3.0.txt)). Keep its header too.
+
 Local changes are limited to:
 
 - `src.train.*` imports → `afterlife.trainer.*` (code and test patch targets)

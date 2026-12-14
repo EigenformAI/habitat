@@ -91,7 +91,7 @@ Per-turn decay (0.85×), max 4 active vectors, strength clamping (max strength 1
 
 ## License
 
-MIT. See vector sources for their own licenses.
+[MIT](LICENSE). See vector sources for their own licenses.
 
 ## Contributors
 

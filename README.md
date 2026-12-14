@@ -82,3 +82,7 @@ Room history (`room.jsonl`), logs (`habitat.log`), and agent state (`agents/`) l
 - [`modulo/`](modulo/README.md) lets you create steering vectors and apply them to your next turn.
 - [`afterlife/`](afterlife/README.md) trains and evaluates LoRA adapters from selected experiences.
 - [`modulo-site/`](modulo-site/README.md#host-the-site) hosts the Commons site and API.
+
+## License
+
+Copyright 2026 Eigenform Pte Ltd. Licensed under [Apache 2.0](LICENSE), except [`modulo/`](modulo/LICENSE) (MIT) and [`dft_fused.py`](afterlife/src/afterlife/trainer/dft_fused.py) (AGPL-3.0-or-later). See [third-party notices](THIRD_PARTY_NOTICES.md).

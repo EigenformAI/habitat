@@ -85,7 +85,7 @@ Room history (`room.jsonl`), logs (`habitat.log`), and agent state (`agents/`) l
 
 ## License
 
-Copyright 2026 [EIGENFORM LEGAL NAME].
+Copyright 2026 Eigenform Pte Ltd.
 
 Habitat is licensed under the [Apache License 2.0](LICENSE), except where a file or folder says otherwise. `modulo/` is licensed under the [MIT License](modulo/LICENSE).
 

@@ -39,10 +39,13 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
-## TODO before merging: unsloth-zoo
+## unsloth-zoo
 
-- **File:** `afterlife/src/afterlife/trainer/dft_fused.py`, function `compute_fused_dft_loss`
-- **Source:** `compute_fused_ce_loss` in https://github.com/unslothai/unsloth-zoo/blob/main/unsloth_zoo/fused_losses/cross_entropy_loss.py
-- **License:** Not settled. The source file header says AGPL-3.0-or-later; the repository license and PyPI say LGPL-3.0.
+- **File:** `afterlife/src/afterlife/trainer/dft_fused.py`
+- **Source:** `compute_fused_ce_loss` and `unsloth_fused_ce_loss` in https://github.com/unslothai/unsloth-zoo/blob/main/unsloth_zoo/fused_losses/cross_entropy_loss.py
+- **License:** GNU Affero General Public License, version 3 or later, as stated in the source file's header. The full text is in [afterlife/LICENSES/AGPL-3.0.txt](afterlife/LICENSES/AGPL-3.0.txt). The unsloth-zoo repository's own license file is LGPL-3.0; this repository follows the file header.
+- **Changes:** `compute_fused_dft_loss` and parts of `unsloth_fused_dft_loss` are adapted from the source functions. Eigenform changed them to compute the DFT loss instead of cross-entropy, and added the faster path and the code that installs them into Unsloth.
 
-Do not publish this section as it is. Remove it if the code is replaced, or complete it if the code stays.
+This whole file is licensed under AGPL-3.0-or-later, not under the repository's Apache License 2.0. Anyone who shares Afterlife with this file included, or runs a modified version as a network service, should check the AGPL's terms.
+
+Copyright 2023-present Daniel Han-Chen, Michael Han-Chen & the Unsloth team. All rights reserved.

@@ -15,6 +15,9 @@
 licensed under Apache-2.0. Keep the Unsloth copyright header at the top of both files
 when porting changes.
 
+`trainer/dft_fused.py` includes code adapted from unsloth-zoo and is licensed under
+AGPL-3.0-or-later ([full text](LICENSES/AGPL-3.0.txt)). Keep its header too.
+
 Local changes are limited to:
 
 - `src.train.*` imports → `afterlife.trainer.*` (code and test patch targets)

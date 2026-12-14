@@ -87,6 +87,9 @@ Room history (`room.jsonl`), logs (`habitat.log`), and agent state (`agents/`) l
 
 Copyright 2026 Eigenform Pte Ltd.
 
-Habitat is licensed under the [Apache License 2.0](LICENSE), except where a file or folder says otherwise. `modulo/` is licensed under the [MIT License](modulo/LICENSE).
+Habitat is licensed under the [Apache License 2.0](LICENSE), except where a file or folder says otherwise:
+
+- `modulo/` is licensed under the [MIT License](modulo/LICENSE).
+- `afterlife/src/afterlife/trainer/dft_fused.py` is licensed under the [GNU AGPL, version 3 or later](afterlife/LICENSES/AGPL-3.0.txt), because it includes code adapted from unsloth-zoo.
 
 Third-party material is listed in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md). Models you download with Habitat have their own licenses.

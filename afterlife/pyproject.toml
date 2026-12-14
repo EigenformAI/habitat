@@ -4,8 +4,9 @@ version = "0.1.0"
 description = "Let a local agent choose what its next self learns, via small LoRA adapters."
 readme = "README.md"
 requires-python = ">=3.11"
-license = "Apache-2.0"
-license-files = ["LICENSE"]
+# trainer/dft_fused.py is AGPL-3.0-or-later; everything else is Apache-2.0.
+license = "Apache-2.0 AND AGPL-3.0-or-later"
+license-files = ["LICENSE", "LICENSES/*"]
 # The agent-facing CLI is stdlib-only on purpose: an agent should be able to
 # nominate memories on any box, even one without a GPU or torch installed.
 dependencies = []

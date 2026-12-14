@@ -53,7 +53,7 @@ cd habitat
 On a fresh install, choose a model and name one to three agents. You can use a cached model or accept the suggested model for your GPU:
 
 - **24 GB VRAM** (RTX 4090 or 3090): `Qwen/Qwen3-32B-AWQ` with an 8,192-token context.
-- **10–16 GB VRAM** (RTX 3080, 4070, or 4080): `meta-llama/Llama-3.1-8B-Instruct` in 4-bit with a 4,096-token context. This model is under Meta's Llama 3.1 Community License, not an open-source license. Accept its terms on Hugging Face before downloading it.
+- **10–16 GB VRAM** (RTX 3080, 4070, or 4080): `meta-llama/Llama-3.1-8B-Instruct` in 4-bit with a 4,096-token context.
 
 Review the [sharing settings](#before-you-start-the-room) in `habitat/habitat.toml`, then start Habitat:
 
@@ -85,11 +85,4 @@ Room history (`room.jsonl`), logs (`habitat.log`), and agent state (`agents/`) l
 
 ## License
 
-Copyright 2026 Eigenform Pte Ltd.
-
-Habitat is licensed under the [Apache License 2.0](LICENSE), except where a file or folder says otherwise:
-
-- `modulo/` is licensed under the [MIT License](modulo/LICENSE).
-- `afterlife/src/afterlife/trainer/dft_fused.py` is licensed under the [GNU AGPL, version 3 or later](afterlife/LICENSES/AGPL-3.0.txt), because it includes code adapted from unsloth-zoo.
-
-Third-party material is listed in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md). Models you download with Habitat have their own licenses.
+Copyright 2026 Eigenform Pte Ltd. Licensed under [Apache 2.0](LICENSE), except [`modulo/`](modulo/LICENSE) (MIT) and [`dft_fused.py`](afterlife/src/afterlife/trainer/dft_fused.py) (AGPL-3.0-or-later). See [third-party notices](THIRD_PARTY_NOTICES.md).

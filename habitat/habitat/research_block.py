@@ -242,7 +242,7 @@ class ResearchMind(SoloMind):
                 f"{WORKSHOP_PROMPT}\n"
                 f'Tools: {_tool_list(paused or set(), discord_available=self.read_discord is not None)}; '
                 'note(action="set_state", goal, hypothesis, next_step); '
-                'star(action="star", trace_id="last", skill_tag); '
+                'star(action="star", trace_id="last", skill_tag, reason); '
                 'feed(action="list")'
                  + ("; commons; blog" if commons_available else "")
                  + '.\nWrite one JSON call on its own line, e.g. {"name":"help","arguments":{"tool":"create"}}.'

@@ -143,7 +143,7 @@ class WebHabitat:
         self.cfg = cfg
         self.host = host or ModelHost(
             cfg.model.name,
-            lambda: hf_loader(cfg.model.name, cfg.model.dtype, cfg.model.device_map),
+            loader_factory=lambda name: hf_loader(name, cfg.model.dtype, cfg.model.device_map),
         )
         self.gpu_state = "idle"
         self.broker = Broker(self.host, on_state=self._on_gpu_state)

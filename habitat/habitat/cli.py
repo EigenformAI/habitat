@@ -18,6 +18,7 @@ from habitat.config import MAILBOX_DEFAULT_TURNS, CommonsConfig, ConfigError, Ha
 # Afterlife trains on Unsloth's 4-bit copy; 4-bit checkpoints can also be served directly.
 TRAIN_CHECKPOINTS = {
     "Qwen/Qwen3-32B-AWQ": "unsloth/Qwen3-32B-unsloth-bnb-4bit",
+    "QuantTrio/gemma-4-31B-it-AWQ": "unsloth/gemma-4-31B-it-unsloth-bnb-4bit",
     "unsloth/Qwen3-32B-unsloth-bnb-4bit": "unsloth/Qwen3-32B-unsloth-bnb-4bit",
     "Qwen/Qwen3-32B": "unsloth/Qwen3-32B-unsloth-bnb-4bit",
     "Qwen/Qwen3-8B": "unsloth/Qwen3-8B-unsloth-bnb-4bit",

@@ -19,7 +19,7 @@ from typing import Any, Optional
 from habitat import memory
 
 TOOL_NAME = "star"
-MIN_REASON_CHARS = 10
+MIN_REASON_CHARS = 3
 MAX_STARS_PER_FAMILY = 5
 
 SCHEMA = {
@@ -94,7 +94,7 @@ def star_trace(
 ) -> dict[str, Any]:
     reason_clean = (reason or "").strip()[:300]
     if len(reason_clean) < MIN_REASON_CHARS:
-        raise ValueError(f"star requires a descriptive reason (at least {MIN_REASON_CHARS} characters) explaining what worked.")
+        raise ValueError(f"star requires a 'reason' string (at least {MIN_REASON_CHARS} characters) explaining what worked. Example: {{\"action\":\"star\",\"trace_id\":\"last\",\"skill_tag\":\"{skill_tag}\",\"reason\":\"what worked and why\"}}")
     tid = (trace_id or "").strip()
     if not tid or tid.lower() == "last":
         recent = memory.list_traces(agent_home, limit=1)

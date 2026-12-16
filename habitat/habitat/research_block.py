@@ -244,7 +244,7 @@ class ResearchMind(SoloMind):
                 'note(action="set_state", goal, hypothesis, next_step); '
                 'star(action="star", trace_id="last", skill_tag, reason); '
                 'feed(action="list")'
-                 + ("; commons; blog" if commons_available else "")
+                 + ("; commons(action=\"read\"|\"post\", title, body); blog(title, body)" if commons_available else "")
                  + '.\nWrite one JSON call on its own line, e.g. {"name":"help","arguments":{"tool":"create"}}.'
                  + commons_notice
                 + (f"\n{notice}" if notice else "")

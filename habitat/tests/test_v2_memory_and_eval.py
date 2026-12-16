@@ -393,3 +393,44 @@ def test_star_revert_adapter_and_post_consolidation_unstar(tmp_path: Path):
     statuses = [d["status"] for d in store.latest_decisions().values()]
     assert statuses.count("selected") == 4
     assert statuses.count("retired") == 1
+
+
+def test_research_mind_mode_rotation_cap_and_history_pruning(tmp_path: Path):
+    from habitat.research_block import ResearchMind
+
+    ash_cfg = AgentConfig(name="ash", token_env="T", home=tmp_path / "agents" / "ash",
+                          epoch="ws-test", memory_v2=True)
+    hab = HabitatConfig(
+        root=tmp_path, model=ModelConfig(name="fake-model"),
+        training=TrainingConfig(enabled=False), discord=DiscordConfig(), agents=[ash_cfg],
+    )
+    host = ModelHost("fake-model", loader=lambda: (object(), None))
+    mind = ResearchMind(hab, ash_cfg, host, steer_factory=lambda _h: FakeSteer([]))
+
+    # Default rotation: experiment -> build -> consolidate
+    assert [mind._choose_block_mode() for _ in range(3)] == ["experiment", "build", "consolidate"]
+
+    # next_mode on rest() works, capped at 2 consecutive blocks of the same mode
+    mind._mode_history = ["experiment", "experiment"]
+    mind.start_session("private")
+    ok, msg = mind._tool("rest", {"minutes": 15, "next_mode": "experiment"}, {"searches": 0, "comparisons": 0}, 1, {})
+    assert ok and "Capped at 2 consecutive" in msg
+    assert mind._choose_block_mode() == "build"
+
+    # _history prunes older failed tool calls, recall pages, and bare private ticks, keeping last 6 verbatim
+    mind.session.messages = [
+        {"role": "user", "content": "[block 1 | turn 1/25 | private]"},
+        {"role": "assistant", "content": "{\"name\":\"recall\",\"arguments\":{\"id\":\"0123456789ab\"}}"},
+        {"role": "tool", "content": "{\"name\":\"recall\",\"ok\":true,\"message\":\"page 1\"}"},
+        {"role": "assistant", "content": "{\"name\":\"star\",\"arguments\":{\"action\":\"star\"}}"},
+        {"role": "tool", "content": "{\"name\":\"star\",\"ok\":false,\"message\":\"bad\"}"},
+        {"role": "assistant", "content": "{\"name\":\"create\",\"arguments\":{\"concept\":\"x\"}}"},
+        {"role": "tool", "content": "{\"name\":\"create\",\"ok\":true,\"message\":\"ok\"}"},
+        *({"role": "user", "content": f"recent {i}"} for i in range(6)),
+    ]
+    h = mind._history()
+    assert [m["content"] for m in h] == [
+        "{\"name\":\"create\",\"arguments\":{\"concept\":\"x\"}}",
+        "{\"name\":\"create\",\"ok\":true,\"message\":\"ok\"}",
+        *(f"recent {i}" for i in range(6)),
+    ]

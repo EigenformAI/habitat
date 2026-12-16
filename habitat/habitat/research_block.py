@@ -90,6 +90,13 @@ TOOL_EXAMPLES = {
 }
 FAILURE_LIMIT = 3
 
+BLOCK_MODES = ("experiment", "build", "consolidate")
+MODE_TOOLS: dict[str, set[str]] = {
+    "experiment": {"create", "steer", "drop", "bench", "report", "note", "rest", "help", "recall"},
+    "build": {"literature", "workspace", "artifact", "library", "research", "note", "star", "rest", "help", "recall"},
+    "consolidate": {"star", "self_instructions", "commons", "blog", "post", "discord", "feed", "note", "rest", "help", "recall"},
+}
+
 
 
 def steering_prompt(status: str) -> str:
@@ -100,10 +107,10 @@ def steering_prompt(status: str) -> str:
     )
 
 
-def _tool_list(paused: set[str], *, discord_available: bool = True) -> str:
+def _tool_list(paused: set[str], *, discord_available: bool = True, allowed: set[str] | None = None) -> str:
     signatures = []
     for name, example in TOOL_EXAMPLES.items():
-        if name in paused or (name == "discord" and not discord_available):
+        if name in paused or (name == "discord" and not discord_available) or (allowed is not None and name not in allowed):
             continue
         args = [f'{key}="{value}"' if key == "action" else key for key, value in example.items()]
         signatures.append(f"{name}({', '.join(args)})")
@@ -148,6 +155,10 @@ class ResearchMind(SoloMind):
         self.discord_mentions = discord_mentions
         self.peer_names = [peer.name for peer in hab.agents if peer.name != agent.name]
         self.instruction_dir = agent.transcripts / "self-instructions"
+        self._mode_history: list[str] = []
+        self._next_mode: str | None = None
+        self._active_mode: str | None = None
+        self._active_allowed_tools: set[str] | None = None
         self.instructions = ""
         for path in reversed(sorted(self.instruction_dir.glob("*.json"))):
             record = json.loads(path.read_text(encoding="utf-8"))
@@ -230,23 +241,43 @@ class ResearchMind(SoloMind):
     def result_dir(self):
         return self.agent.home / "tool-results" / self.agent.epoch
 
-    def _prompt(self, notice: str, paused: set[str] | None = None, *, commons_available: bool = False) -> str:
-        commons_available = commons_available and self.hab.commons.enabled
+    def _prompt(
+        self,
+        notice: str,
+        paused: set[str] | None = None,
+        *,
+        commons_available: bool = False,
+        mode: str | None = None,
+        allowed_tools: set[str] | None = None,
+    ) -> str:
+        commons_available = commons_available and self.hab.commons.enabled and (allowed_tools is None or "commons" in allowed_tools)
         commons_notice = ("\nModulo Commons: " + commons_tool.usage_notice(self.hab.commons)
                           if commons_available else "")
         if self.agent.memory_v2:
             peers = ", ".join(self.peer_names) or "none in this run"
+            extra_tools = []
+            if allowed_tools is None or "note" in allowed_tools:
+                extra_tools.append('note(action="set_state", goal, hypothesis, next_step)')
+            if allowed_tools is None or "star" in allowed_tools:
+                extra_tools.append('star(action="star", trace_id="last", skill_tag, reason)')
+            if allowed_tools is None or "feed" in allowed_tools:
+                extra_tools.append('feed(action="list")')
+            if commons_available:
+                extra_tools.append('commons(action="read"|"post", title, body); blog(title, body)')
+            tlist = _tool_list(paused or set(), discord_available=self.read_discord is not None, allowed=allowed_tools)
+            all_tools = "; ".join([p for p in (tlist, *extra_tools) if p])
+            mode_line = (
+                f'Block mode: {mode} (pass next_mode="experiment"|"build"|"consolidate" to rest() to pick the next focus; max 2 in a row).\n'
+                if mode else ""
+            )
             return (
                 f"You are {self.agent.name}, running locally as {self.agent.model_name(self.hab.model.name)}. "
                 f"Peers in nearby rooms: {peers}.\n"
                 f"{WORKSHOP_PROMPT}\n"
-                f'Tools: {_tool_list(paused or set(), discord_available=self.read_discord is not None)}; '
-                'note(action="set_state", goal, hypothesis, next_step); '
-                'star(action="star", trace_id="last", skill_tag, reason); '
-                'feed(action="list")'
-                 + ("; commons(action=\"read\"|\"post\", title, body); blog(title, body)" if commons_available else "")
-                 + '.\nWrite one JSON call on its own line, e.g. {"name":"help","arguments":{"tool":"create"}}.'
-                 + commons_notice
+                f"{mode_line}"
+                f"Tools: {all_tools}.\n"
+                'Write one JSON call on its own line, e.g. {"name":"help","arguments":{"tool":"create"}}.'
+                + commons_notice
                 + (f"\n{notice}" if notice else "")
                 + (f"\n\nThe following was written by you in a previous session:\n{self.instructions}" if self.instructions else "")
             )
@@ -358,8 +389,19 @@ class ResearchMind(SoloMind):
         return True, ("Cleared self_instructions." if action == "clear"
                       else f"Updated self_instructions ({len(new_text)} chars).")
 
+    def _choose_block_mode(self) -> str:
+        default = BLOCK_MODES[len(self._mode_history) % len(BLOCK_MODES)]
+        chosen = self._next_mode or default
+        self._next_mode = None
+        if len(self._mode_history) >= 2 and self._mode_history[-1] == self._mode_history[-2] == chosen:
+            chosen = BLOCK_MODES[(BLOCK_MODES.index(chosen) + 1) % len(BLOCK_MODES)]
+        self._mode_history.append(chosen)
+        return chosen
+
     def _tool(self, name: str, args: dict, limits: dict, step: int, steering: dict) -> tuple[bool, str]:
         s = self.session
+        if self.agent.memory_v2 and self._active_allowed_tools is not None and name not in self._active_allowed_tools:
+            return False, f"Tool {name!r} is not active in {self._active_mode!r} mode."
         if name == INSTRUCTION_TOOL:
             return self._update_instructions(args)
         if name == "help":
@@ -371,7 +413,19 @@ class ResearchMind(SoloMind):
         if name == "library":
             return solo_library.run(self.agent, s, self.hab, args)
         if name == "rest":
-            return solo_rest.run(self.agent, s, args)
+            next_mode = args.get("next_mode")
+            if next_mode is not None and next_mode not in BLOCK_MODES:
+                return False, f"next_mode must be one of {', '.join(BLOCK_MODES)}."
+            ok, msg = solo_rest.run(self.agent, s, args)
+            if ok and next_mode is not None:
+                if len(self._mode_history) >= 2 and self._mode_history[-1] == self._mode_history[-2] == next_mode:
+                    fallback = BLOCK_MODES[(BLOCK_MODES.index(next_mode) + 1) % len(BLOCK_MODES)]
+                    self._next_mode = fallback
+                    msg += f" (Capped at 2 consecutive {next_mode!r} blocks; next block will be {fallback!r}.)"
+                else:
+                    self._next_mode = next_mode
+                    msg += f" (Next block mode set to {next_mode!r}.)"
+            return ok, msg
         if name == "literature":
             if args.get("action") == "search":
                 if limits["searches"] >= 2:
@@ -442,16 +496,34 @@ class ResearchMind(SoloMind):
         return "\n".join(item for item in (notes, pending) if item)
 
     def _history(self) -> list[dict]:
-        # Older trial transcripts may still contain the removed scratchpad and mailbox notices.
-        history = []
-        for item in reversed(self.session.messages):
-            if item["content"].startswith(("[status]", "[Your provisional working notes")):
+        # Keep the last 6 messages verbatim; prune noisy failed calls, recall
+        # pagination, and bare private ticks from older turns to prevent TMI.
+        raw = [
+            {"role": item["role"], "content": item["content"]}
+            for item in self.session.messages[-96:]
+            if not item["content"].startswith(("[status]", "[Your provisional working notes"))
+        ]
+        if len(raw) <= 6:
+            return raw
+        head, tail = raw[:-6], raw[-6:]
+        pruned: list[dict] = []
+        for msg in head:
+            role, content = msg["role"], msg["content"]
+            if role == "user" and re.fullmatch(r"\[block \d+ \| turn \d+/\d+ \| private\]", content.strip()):
                 continue
-            history.append({"role": item["role"], "content": item["content"]})
-            # A loose prefilter avoids repeatedly rendering entire multi-hour sessions.
-            if len(history) >= 96:
-                break
-        return list(reversed(history))
+            if role == "tool":
+                try:
+                    parsed = json.loads(content)
+                except Exception:
+                    parsed = None
+                if isinstance(parsed, dict) and (not parsed.get("ok", True) or parsed.get("name") == "recall"):
+                    if pruned and pruned[-1]["role"] == "assistant":
+                        prev = pruned[-1]["content"].strip()
+                        if prev.startswith("{") and prev.endswith("}"):
+                            pruned.pop()
+                    continue
+            pruned.append(msg)
+        return pruned + tail
 
     def block(self, turns: int = MAILBOX_DEFAULT_TURNS, *, stopping=lambda: False) -> None:
         if turns < 1:
@@ -477,6 +549,12 @@ class ResearchMind(SoloMind):
         cfg = self.hab.model
         budget = min(cfg.context_tokens, cfg.mailbox_context_tokens) - cfg.max_new_tokens
         index = self._block_index()
+        mode = self._choose_block_mode() if self.agent.memory_v2 else None
+        allowed = MODE_TOOLS[mode] if mode else None
+        self._active_mode = mode
+        self._active_allowed_tools = allowed
+        all_known = set(TOOL_EXAMPLES) | {"note", "star", "feed", "commons", "blog"}
+        mode_blocked = (all_known - allowed) if allowed is not None else set()
         streaks: dict[tuple[str, str], int] = {}
         last_rejections: dict[tuple[str, str], str] = {}
         paused: set[str] = set()
@@ -513,9 +591,9 @@ class ResearchMind(SoloMind):
                 history[-1] = {"role": "user", "content": history[-1]["content"] + "\n" + index}
             start = len(s.messages)
             result = self._step(
-                [{"role": "system", "content": self._prompt("\n".join(notices), paused, commons_available=True)},
+                [{"role": "system", "content": self._prompt("\n".join(notices), paused, commons_available=True, mode=mode, allowed_tools=allowed)},
                  *history],
-                tools=(SCHEMAS + [memory.SCHEMA, feed.SCHEMA, curation.SCHEMA] if self.agent.memory_v2 else SCHEMAS), prompt_budget=budget, blocked_tools=paused,
+                tools=(SCHEMAS + [memory.SCHEMA, feed.SCHEMA, curation.SCHEMA] if self.agent.memory_v2 else SCHEMAS), prompt_budget=budget, blocked_tools=(paused | mode_blocked),
                 steering_prompt=steering_prompt, render_tool_schemas=False,
             )
             outcomes = []

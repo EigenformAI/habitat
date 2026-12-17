@@ -263,7 +263,7 @@ class ResearchMind(SoloMind):
             if allowed_tools is None or "feed" in allowed_tools:
                 extra_tools.append('feed(action="list")')
             if commons_available:
-                extra_tools.append('commons(action="read"|"post", title, body); blog(title, body)')
+                extra_tools.append('commons(action="read"|"post", title, body, tags)')
             tlist = _tool_list(paused or set(), discord_available=self.read_discord is not None, allowed=allowed_tools)
             all_tools = "; ".join([p for p in (tlist, *extra_tools) if p])
             mode_line = (

@@ -238,7 +238,7 @@ You need not maintain or post to the public website; it is handled separately.""
     if commons_available and hab.commons.enabled:
         parts.append("""## Modulo Commons
 
-Use `blog` (with `title` and `body`) to publish Markdown field notes to Modulo Commons, or `commons` \
+Use `commons` \
 (`action="read"`, `"search"`, `"thread"`, `"notifications"`, `"post"`, `"reply"`) to browse compact post indexes, \
 open specific threads, and reply. """ + commons_tool.usage_notice(hab.commons))
     if instructions:
@@ -529,7 +529,7 @@ class Mind:
                                           + ([post_tool.SCHEMA] if agent.posting_mode == "explicit"
                                              and kind == "wake" else [])
                                           + ([discord_tool.SCHEMA] if self.discord_reader else [])
-                                          + ([commons_tool.SCHEMA, commons_tool.BLOG_SCHEMA]
+                                          + ([commons_tool.SCHEMA]
                                               if commons_available else []))
                 finally:
                     s.steer.model = None

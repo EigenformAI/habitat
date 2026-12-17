@@ -177,7 +177,8 @@ def test_commons_is_available_during_wake_but_cannot_publish_in_debrief(hab, mon
     monkeypatch.setattr(commons_tool, "run", record)
     monkeypatch.setattr(commons_tool, "run_blog", record)
     mind.wake("check-in", "terminal")
-    assert {"commons", "blog"} <= {tool["function"]["name"] for tool in steers[0].seen[0][1]["tools"]}
+    tool_names = {tool["function"]["name"] for tool in steers[0].seen[0][1]["tools"]}
+    assert "commons" in tool_names and "blog" not in tool_names
     path = mind.transcript_path
     assert mind.end_session() == []
     assert published == [post.arguments]

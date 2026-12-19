@@ -367,6 +367,8 @@ def create_app(habitat: WebHabitat) -> FastAPI:
 
         async def gen():
             try:
+                # Flush headers/open event immediately so the browser doesn't wait for the first wake.
+                yield ": connected\n\n"
                 while True:
                     payload = await q.get()
                     yield payload

@@ -83,8 +83,10 @@ function updatePill(view) {
 
 function renderSnapshot(s, view) {
   const model = s.model && typeof s.model === "object" ? s.model : {};
+  const cpuOnly = s.vram_gb === 0 || model.device_map === "cpu";
   modelLabel.textContent = `${model.name ?? "model not reported"} (${model.dtype ?? "?"})`;
-  vramLabel.textContent = Number.isFinite(s.vram_gb) ? `${s.vram_gb} GB VRAM` : "";
+  vramLabel.textContent = cpuOnly ? "CPU-only" : (Number.isFinite(s.vram_gb) ? `${s.vram_gb} GB VRAM` : "");
+  gpuPill.title = `${cpuOnly ? "CPU" : "GPU"} state as reported by the server`;
   const commons = s.commons && typeof s.commons === "object" ? s.commons : {};
   runtimeInfo.textContent = `Commons: ${
     commons.enabled

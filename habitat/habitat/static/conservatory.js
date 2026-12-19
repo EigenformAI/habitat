@@ -193,8 +193,8 @@
     return s;
   }
 
-  // The GPU: a glass lantern hung from a carriage on the rail. Its glass is lit while the GPU is busy.
-  function lamp(p, x, lit, floorZ) {
+  // The shared compute device: a glass lantern hung from a carriage on the rail. Its glass is lit while busy.
+  function lamp(p, x, lit, floorZ, deviceLabel = "GPU") {
     const g = 4.6, b = LZ - 2;
     let s = "";
     if (lit) {
@@ -203,7 +203,7 @@
       s += `<path class="cs-beam" d="${p.hull([...foot, ...p.ring(x, LY, floorZ + 0.3, 12.5, 32)])}"/>`;
     }
     s += p.box(x - 8, RY - 3.5, RZ - 5, 16, 7, 9);
-    s += `<g transform="${p.front(x - 8, RY + 3.5, RZ + 4)}"><text class="cs-plate" x="8" y="4.6" text-anchor="middle">GPU</text></g>`;
+    s += `<g transform="${p.front(x - 8, RY + 3.5, RZ + 4)}"><text class="cs-plate" x="8" y="4.6" text-anchor="middle">${esc(deviceLabel)}</text></g>`;
     s += p.rod([x, RY + 3.5, RZ - 3], [x, LY, RZ - 3], 1.2, "cs-front");
     s += p.rod([x, LY, LZ + LH + 2.5], [x, LY, RZ - 3], 0.8, "cs-front");
     s += p.box(x - g - 0.6, LY - g - 0.6, b, 2 * g + 1.2, 2 * g + 1.2, 2);
@@ -243,7 +243,7 @@
       const layer = svg.querySelector(".cs-lamp");
       // The beam marks the destination, never the unrelated benches it passes.
       const lit = lampNow.lit && lampNow.x === lampNow.to && v.conn === "live";
-      if (layer) layer.innerHTML = lamp(p, lampNow.x, lit, lampNow.z);
+      if (layer) layer.innerHTML = lamp(p, lampNow.x, lit, lampNow.z, v?.device || "GPU");
     }
 
     function moveLamp(target) {
@@ -341,7 +341,7 @@
         }
         b.querySelector(".cs-tag-name").textContent = a.name;
         b.title = a.name;
-        b.querySelector(".cs-tag-word").textContent = (v.conn !== "live" ? "last: " : "") + H.statusWord(a, v.gpu);
+        b.querySelector(".cs-tag-word").textContent = (v.conn !== "live" ? "last: " : "") + H.statusWord(a, v.gpu, v.device);
         b.querySelector(".cs-tag-extra").textContent = tagExtra(a);
         b.dataset.state = a.activity || (a.due === true ? "due" : "off");
         b.setAttribute("aria-expanded", String(a.name === selected));
@@ -410,7 +410,7 @@
             <button type="button" class="ghost" data-close aria-label="Close details">×</button>
           </span>
         </div>
-        <p class="cs-insp-now">${live ? "" : "<strong>Last known:</strong> "}${esc(H.gpuRelation(a, v.gpu))}</p>
+        <p class="cs-insp-now">${live ? "" : "<strong>Last known:</strong> "}${esc(H.gpuRelation(a, v.gpu, v.device))}</p>
         <dl class="cs-facts">
           <dt>Edition</dt><dd>${esc(a.adapter ?? "not reported")}</dd>
           <dt>Wake</dt><dd>${a.wake > 0 ? `#${esc(a.wake)}` : "not reported"}</dd>
@@ -419,7 +419,7 @@
         <div class="cs-sub">Last reported steering</div>${steerRows(a)}
         <div class="cs-sub">Recent calls${calls.length ? " (newest first)" : ""}</div>
         ${calls.length ? `<ul class="cs-calls">${calls.map((c) => `<li><b>${c.wake == null ? "" : `w${esc(c.wake)} · `}${esc(c.name)}</b> · ${c.ok ? "ok" : "error"}${c.message ? ` · ${esc(c.message)}` : ""}</li>`).join("")}</ul>` : '<p class="cs-dim">None reported.</p>'}
-        <p class="cs-dim">Details as of the snapshot at ${esc(clock(v.at))}${live ? "; the GPU line is live." : "; not live."}</p>
+        <p class="cs-dim">Details as of the snapshot at ${esc(clock(v.at))}${live ? `; the ${esc(v.device || "GPU")} line is live.` : "; not live."}</p>
         <button type="button" class="ghost cs-folio-link" data-folio>Open folio (Wake, persona, full marginalia)</button>`.replace(/\n\s+/g, "\n"));
     }
 

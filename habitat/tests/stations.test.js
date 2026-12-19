@@ -77,3 +77,12 @@ test("malformed agents are skipped and unreadable values are not shown as facts"
   assert.equal(v.agents[0].due, null);
   assert.equal(v.gpu.kind, "unreported"); // no claim that the GPU is busy or idle
 });
+
+test("CPU-only snapshots label the compute device as CPU instead of GPU", () => {
+  const cpuSnap = { gpu_state: "idle", vram_gb: 0, agents: [{ name: "ash", wake: 1 }] };
+  const v = S.view(run({ type: "open" }, { type: "fetched", gen: 1, snapshot: cpuSnap, at: 0 }));
+  assert.equal(v.device, "CPU");
+  assert.equal(S.statusWord(v.agents[0], v.gpu, v.device), "off CPU");
+  assert.equal(S.gpuRelation(v.agents[0], v.gpu, v.device), "Not on the CPU. CPU idle.");
+  assert.match(S.summary(v, () => "12:00"), /^CPU idle\./);
+});

@@ -96,17 +96,18 @@
     if (!s.snapshot) conn = s.stream === "down" ? "unreachable" : "connecting";
     else if (s.stream !== "open") conn = "held";
     else conn = s.fresh ? "live" : "resyncing";
-    return { conn, agents, gpu, at: s.at, hasSnapshot: Boolean(s.snapshot) };
+    const device = (s.snapshot && (s.snapshot.vram_gb === 0 || s.snapshot.model?.device_map === "cpu")) ? "CPU" : "GPU";
+    return { conn, agents, gpu, device, at: s.at, hasSnapshot: Boolean(s.snapshot) };
   }
 
-  // Short words for a station's tag. Off the GPU we only know what is reported:
+  // Short words for a station's tag. Off the device we only know what is reported:
   // no "idle", "waiting" or queue position is claimed.
-  function statusWord(a, gpu) {
+  function statusWord(a, gpu, device = "GPU") {
     if (a.activity === "training") return "training";
     if (a.activity === "inference") return a.verb === "thinking" ? "thinking" : "researching";
     if (a.due === true) return "training due";
-    if (gpu?.kind === "unknown" || gpu?.kind === "unreported") return "GPU unknown";
-    return "off GPU";
+    if (gpu?.kind === "unknown" || gpu?.kind === "unreported") return `${device} unknown`;
+    return `off ${device}`;
   }
 
   function steered(a) {
@@ -117,17 +118,17 @@
     return wake > 0 ? "No vectors reported." : "No steering report yet.";
   }
 
-  function gpuSentence(gpu) {
+  function gpuSentence(gpu, device = "GPU") {
     switch (gpu.kind) {
-      case "idle": return "GPU idle.";
-      case "unreported": return "GPU state not reported.";
-      case "preparing": return "GPU starting a training cycle; no agent named yet.";
+      case "idle": return `${device} idle.`;
+      case "unreported": return `${device} state not reported.`;
+      case "preparing": return `${device} starting a training cycle; no agent named yet.`;
       case "inference":
       case "training": {
         const doing = gpu.kind === "training" ? "training" : gpu.verb === "thinking" ? "thinking" : "researching";
-        return gpu.onRoster ? `${gpu.holder} is ${doing} on the GPU.` : `GPU ${doing} for ${gpu.holder}, who is not on this roster.`;
+        return gpu.onRoster ? `${gpu.holder} is ${doing} on the ${device}.` : `${device} ${doing} for ${gpu.holder}, who is not on this roster.`;
       }
-      default: return `GPU reports “${gpu.label}”, not a known activity.`;
+      default: return `${device} reports “${gpu.label}”, not a known activity.`;
     }
   }
 
@@ -137,7 +138,7 @@
     if (v.conn === "unreachable") return "Can’t reach Habitat; retrying. No state received yet.";
     if (v.conn === "held") return `Disconnected. Showing the snapshot from ${clock(v.at)}; live state unknown.`;
     if (v.conn === "resyncing") return `Reconnected. Waiting for a fresh snapshot (holding ${clock(v.at)}).`;
-    const parts = [gpuSentence(v.gpu)];
+    const parts = [gpuSentence(v.gpu, v.device)];
     if (!v.agents.length) parts.push("No agents reported.");
     const due = v.agents.filter((a) => a.due === true && a.activity !== "training").map((a) => a.name);
     if (due.length) parts.push(`Training due: ${due.join(", ")}.`);
@@ -146,20 +147,20 @@
     return parts.join(" ");
   }
 
-  // Where this agent stands relative to the GPU, for the inspector.
-  function gpuRelation(a, gpu) {
-    if (a.activity === "training") return "Training: holds the GPU.";
-    if (a.activity === "inference") return `${a.verb === "thinking" ? "Thinking" : "Researching"}: holds the GPU.`;
+  // Where this agent stands relative to the compute device, for the inspector.
+  function gpuRelation(a, gpu, device = "GPU") {
+    if (a.activity === "training") return `Training: holds the ${device}.`;
+    if (a.activity === "inference") return `${a.verb === "thinking" ? "Thinking" : "Researching"}: holds the ${device}.`;
     switch (gpu.kind) {
-      case "idle": return "Not on the GPU. GPU idle.";
-      case "unreported": return "GPU state not reported.";
-      case "preparing": return "Not on the GPU. A training cycle is starting.";
+      case "idle": return `Not on the ${device}. ${device} idle.`;
+      case "unreported": return `${device} state not reported.`;
+      case "preparing": return `Not on the ${device}. A training cycle is starting.`;
       case "inference":
       case "training": {
         const doing = gpu.kind === "training" ? "training" : gpu.verb === "thinking" ? "thinking" : "researching";
-        return `Not on the GPU. ${gpu.holder}${gpu.onRoster ? "" : " (not on this roster)"} holds it, ${doing}.`;
+        return `Not on the ${device}. ${gpu.holder}${gpu.onRoster ? "" : " (not on this roster)"} holds it, ${doing}.`;
       }
-      default: return "GPU activity unknown.";
+      default: return `${device} activity unknown.`;
     }
   }
 

@@ -292,3 +292,45 @@ def test_quick_reply_posts_and_marks_room_mentions(hab, monkeypatch):
     web._set_last_seen(agent, msg.id - 1)
     mentions, _ = web._room_mentions(agent)
     assert "[already briefly acknowledged" in mentions
+
+
+def test_snapshot_includes_marginalia_telemetry(hab):
+    pytest.importorskip("fastapi")
+    import json
+    from habitat import memory
+    from habitat.web import WebHabitat
+
+    agent = hab.agent("ash")
+    agent.memory_v2 = True
+    memory.update_working_state(agent.home, goal="Test brevity", hypothesis="Neg helps", next_step="Run bench")
+    log_dir = agent.home / "logs"
+    log_dir.mkdir(parents=True, exist_ok=True)
+    rec = {
+        "time": "2026-12-19T15:00:00+00:00",
+        "kind": "research_turn",
+        "block": 3,
+        "turn": 4,
+        "budget": 25,
+        "steering_after": {"verbosity": -2.0},
+        "adapter": "base",
+        "modulo_calls": [
+            {"name": "bench", "arguments": {"action": "compare", "concept": "verbosity", "strength": -2},
+             "ok": True, "message": json.dumps({"trial_id": "t1"})},
+            {"name": "bench", "arguments": {"action": "assess", "trial_id": "t1", "guess": "A"},
+             "ok": True, "message": json.dumps({"condition_map": {"A": "real", "B": "baseline", "C": "random"}})},
+            {"name": "star", "arguments": {"action": "star", "trace_id": "last", "reason": "Great concise reply"},
+             "ok": True, "message": "starred"},
+        ],
+    }
+    (log_dir / "s1.jsonl").write_text(json.dumps(rec) + "\n", encoding="utf-8")
+
+    host = ModelHost(hab.model.name, loader=lambda: (None, None))
+    web = WebHabitat(hab, host=host)
+    web.last_wake_info["ash"] = {"reason": "Manual check-in", "at": "2026-12-19T15:00:00+00:00"}
+    snap = web.snapshot()
+    ash = next(a for a in snap["agents"] if a["name"] == "ash")
+    assert ash["working_state"]["goal"] == "Test brevity"
+    assert ash["turn"] == 4 and ash["budget"] == 25
+    assert ash["wake_reason"] == "Manual check-in"
+    assert ash["starred_count"] == 1
+    assert ash["recent_bench"] == [{"wake": 3, "concept": "verbosity", "strength": -2, "outcome": "hit"}]

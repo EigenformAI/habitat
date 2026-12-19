@@ -18,7 +18,7 @@ from fastapi.responses import FileResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
-from habitat import commons_tool, training
+from habitat import commons_tool, memory, training
 from habitat.config import AgentConfig, HabitatConfig
 from habitat.gpu import Broker, ModelHost, detect_vram_gb, hf_loader
 from habitat.research_block import ResearchMind
@@ -92,7 +92,18 @@ class LocalRoom:
 
 
 def _agent_telemetry(agent: AgentConfig) -> dict[str, Any]:
-    out: dict[str, Any] = {"steering": {}, "adapter": None, "wake": 0, "created_vectors": [], "recent_calls": []}
+    out: dict[str, Any] = {
+        "steering": {},
+        "adapter": None,
+        "wake": 0,
+        "turn": 0,
+        "budget": 0,
+        "last_turn_at": None,
+        "starred_count": 0,
+        "recent_bench": [],
+        "created_vectors": [],
+        "recent_calls": [],
+    }
     solo_dir = agent.home / "solo-logs" / agent.epoch
     logs_dir = agent.home / "logs"
     files = sorted(solo_dir.glob("*.jsonl")) if solo_dir.exists() else []
@@ -104,6 +115,9 @@ def _agent_telemetry(agent: AgentConfig) -> dict[str, Any]:
         lines = files[-1].read_text(encoding="utf-8").splitlines()
         created: dict[str, dict[str, Any]] = {}
         calls: list[dict[str, Any]] = []
+        trials: dict[str, dict[str, Any]] = {}
+        benches: list[dict[str, Any]] = []
+        starred = 0
         for line in lines:
             if not line.strip():
                 continue
@@ -112,18 +126,55 @@ def _agent_telemetry(agent: AgentConfig) -> dict[str, Any]:
                 out["steering"] = rec.get("steering_after") or {}
                 out["adapter"] = rec.get("adapter")
                 out["wake"] = rec.get("wake", rec.get("block", 0))
+            if rec.get("turn"):
+                out["turn"] = rec.get("turn", 0)
+                out["budget"] = rec.get("budget", 0)
+                out["last_turn_at"] = rec.get("time")
             wake_num = rec.get("wake", rec.get("block", 0))
             for c in (rec.get("modulo_calls") or []) + (rec.get("afterlife_calls") or []) + (rec.get("tools") or []):
+                name = c.get("name")
+                args = c.get("arguments") or {}
+                ok = bool(c.get("ok"))
+                msg = str(c.get("message") or "")
                 calls.append({
                     "wake": wake_num,
-                    "name": c.get("name"),
-                    "arguments": c.get("arguments") or {},
-                    "ok": bool(c.get("ok")),
-                    "message": str(c.get("message") or "")[:240],
+                    "name": name,
+                    "arguments": args,
+                    "ok": ok,
+                    "message": msg[:240],
                 })
-                if c.get("name") == "create" and c.get("ok"):
-                    args = c.get("arguments") or {}
-                    msg = str(c.get("message") or "")
+                if name == "star" and ok and args.get("action") == "star":
+                    starred += 1
+                elif name == "bench" and ok:
+                    try:
+                        payload = json.loads(msg) if msg.startswith("{") else {}
+                    except ValueError:
+                        payload = {}
+                    action = args.get("action")
+                    if action == "compare" and payload.get("trial_id"):
+                        trials[str(payload["trial_id"])] = {
+                            "concept": args.get("concept"),
+                            "strength": args.get("strength"),
+                        }
+                        if payload.get("tie"):
+                            benches.append({
+                                "wake": wake_num,
+                                "concept": args.get("concept"),
+                                "strength": args.get("strength"),
+                                "outcome": "tie",
+                            })
+                    elif action == "assess":
+                        info = trials.get(str(args.get("trial_id") or ""), {})
+                        cmap = payload.get("condition_map") or {}
+                        guess = args.get("guess")
+                        hit = bool(guess and cmap.get(guess) == "real")
+                        benches.append({
+                            "wake": wake_num,
+                            "concept": info.get("concept") or "bench",
+                            "strength": info.get("strength"),
+                            "outcome": "hit" if hit else ("none" if guess == "none" else "miss"),
+                        })
+                elif name == "create" and ok:
                     m = CONSISTENCY_RE.search(msg)
                     vname = str(args.get("name") or args.get("concept") or "custom")
                     created[vname] = {
@@ -132,6 +183,8 @@ def _agent_telemetry(agent: AgentConfig) -> dict[str, Any]:
                         "less": str(args.get("less") or "")[:90],
                         "consistency": float(m.group(1)) if m else None,
                     }
+        out["starred_count"] = starred
+        out["recent_bench"] = benches[-5:]
         out["created_vectors"] = list(created.values())[-6:]
         out["recent_calls"] = calls[-8:]
     except Exception:
@@ -159,6 +212,7 @@ class WebHabitat:
         self._tasks: list[asyncio.Task] = []
         self._pending_replies: deque[tuple[str, str, str, int]] = deque()
         self._replied_msg_ids: set[int] = set()
+        self.last_wake_info: dict[str, dict[str, str]] = {}
 
     def _broadcast(self, event: str, data: Any) -> None:
         payload = f"event: {event}\ndata: {json.dumps(data, ensure_ascii=False)}\n\n"
@@ -187,14 +241,26 @@ class WebHabitat:
         for a in self.cfg.agents:
             run_id, _ = training.active_adapter(a.store)
             tel = _agent_telemetry(a)
+            mind = self.minds[a.name]
+            ws = memory.read_working_state(a.home) if a.memory_v2 else {}
+            wake_info = self.last_wake_info.get(a.name, {})
             agents.append({
                 "name": a.name,
                 "adapter": run_id or "base",
                 "due_training": training.due(a.store),
                 "persona": a.persona()[:400],
-                "instructions": self.minds[a.name].instructions[:400],
+                "instructions": mind.instructions[:400],
+                "block_mode": getattr(mind, "_active_mode", None),
+                "working_state": {k: str(v)[:200] for k, v in ws.items() if v},
+                "wake_reason": wake_info.get("reason"),
+                "last_wake_at": wake_info.get("at"),
                 "steering": tel["steering"],
                 "wake": tel["wake"],
+                "turn": tel["turn"],
+                "budget": tel["budget"],
+                "last_turn_at": tel["last_turn_at"],
+                "starred_count": tel["starred_count"],
+                "recent_bench": tel["recent_bench"],
                 "created_vectors": tel["created_vectors"],
                 "recent_calls": tel["recent_calls"],
             })
@@ -281,6 +347,7 @@ class WebHabitat:
                 self._post_room(agent, reply)
 
     async def _wake_once(self, agent: AgentConfig, reason: str) -> None:
+        self.last_wake_info[agent.name] = {"reason": reason, "at": datetime.now(timezone.utc).isoformat()}
         await self.broker.run(
             f"research:{agent.name}",
             lambda: self.minds[agent.name].block(25, between_turns=self._drain_quick_replies),

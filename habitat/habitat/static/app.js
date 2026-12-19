@@ -145,9 +145,34 @@ function renderFolios(agents) {
       .join("");
 
     const calls = Array.isArray(a.recent_calls) ? a.recent_calls : [];
-    const marginaliaHtml = calls.length
+    const ws = a.working_state && typeof a.working_state === "object" ? a.working_state : {};
+    const wsBits = ["goal", "hypothesis", "next_step"]
+      .filter((k) => ws[k])
+      .map((k) => `<div class="call-item"><strong>${esc(k.replace("_", " "))}:</strong> ${esc(ws[k])}</div>`)
+      .join("");
+    const benches = Array.isArray(a.recent_bench) ? a.recent_bench : [];
+    const benchBits = benches
+      .slice()
+      .reverse()
+      .map((b) => {
+        const mark = b.outcome === "hit" ? "✓" : b.outcome === "tie" ? "tie" : b.outcome === "none" ? "?" : "✗";
+        const str = b.strength != null ? ` @ ${b.strength}` : "";
+        return `<div class="call-item"><strong>w${esc(b.wake)} · bench:</strong> ${esc(b.concept)}${esc(str)} → ${esc(b.outcome)} ${mark}</div>`;
+      })
+      .join("");
+    const wakeMeta = [
+      a.block_mode ? `mode: ${a.block_mode}` : "",
+      a.turn && a.budget ? `turn ${a.turn}/${a.budget}` : "",
+      a.wake_reason ? `wake: ${a.wake_reason}` : "",
+      a.starred_count ? `★ ${a.starred_count} starred` : "",
+    ].filter(Boolean);
+    const hasMarginalia = calls.length || wsBits || benchBits || wakeMeta.length;
+    const marginaliaHtml = hasMarginalia
       ? `<details class="marginalia">
-          <summary>Marginalia (${calls.length} recent calls)</summary>
+          <summary>Marginalia (${calls.length} recent calls${a.starred_count ? ` · ★${a.starred_count}` : ""})</summary>
+          ${wakeMeta.length ? `<div class="call-item">${esc(wakeMeta.join(" · "))}</div>` : ""}
+          ${wsBits}
+          ${benchBits}
           ${calls
             .slice()
             .reverse()

@@ -84,10 +84,11 @@ def _write_auto_config(
     device_map = prof.get("device_map", "cuda")
     training_enabled = (not native) and (device_map != "cpu")
     agent_names = agents or (["ash"] if (native or device_map == "cpu") else ["ash", "birch"])
+    wake_minutes = "[2, 5]" if len(agent_names) == 1 else "[20, 45]"
     commons = CommonsConfig()
     agent_blocks = "\n".join(
         f'[[agents]]\nname = "{name}"\nmemory_v2 = true\nposting_mode = "explicit"\n'
-        f'wake_minutes = [20, 45]\nsession_hours = 24\n'
+        f'wake_minutes = {wake_minutes}\nsession_hours = 24\n'
         for name in agent_names
     )
     toml = (

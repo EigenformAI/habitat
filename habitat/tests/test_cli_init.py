@@ -61,6 +61,8 @@ def test_init_platform_defaults_and_no_overwrite(
     assert cfg.model.auto_extract_vectors is native
     assert cfg.training.enabled is (not native and not cpu_only)
     assert [a.name for a in cfg.agents] == names
+    expected_wake = (2, 5) if len(names) == 1 else (20, 45)
+    assert all(a.wake_minutes == expected_wake for a in cfg.agents)
     assert cfg.root == tmp_path
     assert tomllib.loads(path.read_text(encoding="utf-8"))["commons"] == COMMONS_DEFAULTS
     store_paths = [a.store / "config.toml" for a in cfg.agents]

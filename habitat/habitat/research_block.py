@@ -525,7 +525,68 @@ class ResearchMind(SoloMind):
             pruned.append(msg)
         return pruned + tail
 
-    def block(self, turns: int = MAILBOX_DEFAULT_TURNS, *, stopping=lambda: False) -> None:
+    def quick_reply(self, author: str, content: str, recent_room: str = "") -> str:
+        """Generate a short in-character reply without mutating the research session."""
+        import re as _re
+        import torch
+        from habitat import training
+
+        agent, cfg = self.agent, self.hab.model
+        if self.session is not None:
+            run_id, adapter_path = self.session.run_id, self.session.adapter_path
+        else:
+            run_id, adapter_path = training.active_adapter(agent.store)
+
+        parts = [f"You are {agent.name}."]
+        if persona := agent.persona().strip():
+            parts.append(persona[:600])
+        if self.instructions:
+            parts.append("Self-instructions:\n" + self.instructions[:600])
+        if agent.memory_v2:
+            if ws := memory.format_working_state(agent.home).strip():
+                parts.append("Current working state:\n" + ws[:600])
+        parts.append(
+            "Reply directly to the user in character in 1 to 3 concise sentences. "
+            "Do not output JSON or tool calls. If they asked you to run or change an experiment, "
+            "let them know you've queued their request for your next research block."
+        )
+        user_msg = f"{author}: {content}"
+        if recent_room:
+            user_msg = f"Recent room chat:\n{recent_room}\n\nRespond to:\n{user_msg}"
+        messages = [
+            {"role": "system", "content": "\n\n".join(parts)},
+            {"role": "user", "content": user_msg},
+        ]
+
+        self.host.select_model(agent.model_name(cfg.name))
+        with self.host.adapter(agent.name, run_id, adapter_path) as model:
+            tok = self.host.tokenizer
+            try:
+                prompt = tok.apply_chat_template(
+                    messages, tokenize=False, add_generation_prompt=True, enable_thinking=False
+                )
+            except TypeError:
+                prompt = tok.apply_chat_template(messages, tokenize=False, add_generation_prompt=True)
+            inputs = tok(prompt, return_tensors="pt")
+            device = next(model.parameters()).device
+            inputs = {k: v.to(device) for k, v in inputs.items()}
+            do_sample = cfg.temperature > 0
+            gen_kwargs: dict[str, Any] = {
+                "max_new_tokens": min(160, cfg.max_new_tokens),
+                "do_sample": do_sample,
+                "pad_token_id": tok.eos_token_id,
+            }
+            if do_sample:
+                gen_kwargs["temperature"] = cfg.temperature
+                gen_kwargs["top_p"] = cfg.top_p
+            with torch.no_grad():
+                out = model.generate(**inputs, **gen_kwargs)
+            reply = tok.decode(out[0][inputs["input_ids"].shape[1]:], skip_special_tokens=True)
+        reply = _re.sub(r"<think>.*?</think>", "", reply, flags=_re.DOTALL).strip()
+        return reply
+
+    def block(self, turns: int = MAILBOX_DEFAULT_TURNS, *, stopping=lambda: False,
+              between_turns: Optional[Callable[[], None]] = None) -> None:
         if turns < 1:
             raise ValueError("Research block length must be positive.")
         if stopping():
@@ -561,6 +622,8 @@ class ResearchMind(SoloMind):
         for step in range(turns):
             if stopping():
                 break
+            if step > 0 and between_turns is not None:
+                between_turns()
             remaining = turns - step
             notices = []
             if step == 0:

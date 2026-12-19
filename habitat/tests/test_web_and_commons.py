@@ -265,3 +265,30 @@ def test_web_commons_notifications_are_escaped_and_respect_settings(hab, monkeyp
     text, acknowledge = web._room_mentions(agent)
     assert "Local note" in text and "401" not in text
     assert acknowledge is not None
+
+
+def test_quick_reply_posts_and_marks_room_mentions(hab, monkeypatch):
+    pytest.importorskip("fastapi")
+    from habitat.web import WebHabitat
+
+    agent = hab.agent("ash")
+    host = ModelHost(hab.model.name, loader=lambda: (None, None))
+    web = WebHabitat(hab, host=host)
+    seen = []
+
+    def fake_quick_reply(author, content, recent=""):
+        seen.append((author, content, recent))
+        return "On it next block!"
+
+    monkeypatch.setattr(web.minds["ash"], "quick_reply", fake_quick_reply)
+    msg = web.room.append("operator", "@ash please test verbosity", kind="operator")
+    web._pending_replies.append(("ash", "operator", msg.content, msg.id))
+    web._drain_quick_replies()
+
+    assert seen == [("operator", "@ash please test verbosity", "")]
+    assert web.room.messages[-1].author == "ash"
+    assert web.room.messages[-1].content == "On it next block!"
+    # When ash's research loop checks its inbox, the already-acknowledged message is annotated.
+    web._set_last_seen(agent, msg.id - 1)
+    mentions, _ = web._room_mentions(agent)
+    assert "[already briefly acknowledged" in mentions

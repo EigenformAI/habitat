@@ -6,6 +6,7 @@ import json
 import logging
 import random
 import re
+from collections import deque
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from datetime import datetime, timezone
@@ -156,6 +157,8 @@ class WebHabitat:
         self.loop: Optional[asyncio.AbstractEventLoop] = None
         self._subscribers: set[asyncio.Queue] = set()
         self._tasks: list[asyncio.Task] = []
+        self._pending_replies: deque[tuple[str, str, str, int]] = deque()
+        self._replied_msg_ids: set[int] = set()
 
     def _broadcast(self, event: str, data: Any) -> None:
         payload = f"event: {event}\ndata: {json.dumps(data, ensure_ascii=False)}\n\n"
@@ -235,6 +238,8 @@ class WebHabitat:
         unseen = [m for m in unseen_all if m.author != agent.name]
         lines = [
             f"[{datetime.fromisoformat(m.time):%H:%M}] {m.author}: {m.content}"
+            + (" [already briefly acknowledged — act on any request if needed]"
+               if m.id in self._replied_msg_ids else "")
             for m in unseen[-5:]
         ]
         if self.cfg.commons.enabled and self.cfg.commons.allow_read:
@@ -255,8 +260,32 @@ class WebHabitat:
         acknowledge = (lambda: self._set_last_seen(agent, latest_id)) if latest_id is not None else None
         return "\n".join(lines), acknowledge
 
+    def _drain_quick_replies(self) -> None:
+        while self._pending_replies:
+            agent_name, author, content, msg_id = self._pending_replies.popleft()
+            agent = next((a for a in self.cfg.agents if a.name == agent_name), None)
+            if agent is None:
+                continue
+            recent = "\n".join(
+                f"{m.author}: {m.content}"
+                for m in self.room.messages[-6:]
+                if m.id != msg_id
+            )
+            try:
+                reply = self.minds[agent_name].quick_reply(author, content, recent)
+            except Exception:
+                log.exception("%s: quick_reply failed", agent_name)
+                continue
+            if reply:
+                self._replied_msg_ids.add(msg_id)
+                self._post_room(agent, reply)
+
     async def _wake_once(self, agent: AgentConfig, reason: str) -> None:
-        await self.broker.run(f"research:{agent.name}", self.minds[agent.name].block, 25)
+        await self.broker.run(
+            f"research:{agent.name}",
+            lambda: self.minds[agent.name].block(25, between_turns=self._drain_quick_replies),
+        )
+        self._drain_quick_replies()
         self._broadcast("state", self.snapshot())
 
     def _trigger_mentions(self, text: str, exclude: Optional[str] = None) -> None:
@@ -347,9 +376,14 @@ def create_app(habitat: WebHabitat) -> FastAPI:
         habitat._broadcast("message", msg.to_dict())
         mentioned = [a.name for a in habitat.cfg.agents if f"@{a.name}" in text.lower()]
         targets = mentioned or [a.name for a in habitat.cfg.agents]
+        reply_targets = mentioned or [habitat.cfg.agents[0].name]
+        for name in reply_targets:
+            habitat._pending_replies.append((name, body.author, text, msg.id))
         for name in targets:
             habitat.wake_reasons[name] = f"{body.author} sent a message"
             habitat.wake_events[name].set()
+        if habitat.broker.state == "idle":
+            asyncio.create_task(habitat.broker.run("reply", habitat._drain_quick_replies))
         return msg.to_dict()
 
     @app.post("/api/wake/{agent_name}")

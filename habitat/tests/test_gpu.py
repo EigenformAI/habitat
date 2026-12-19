@@ -115,3 +115,28 @@ def test_jobs_never_overlap(host):
     [f.result() for f in futures]
     assert not overlaps
     broker.shutdown()
+
+
+def test_hf_loader_quanto_int4_cpu_steerable(tmp_path):
+    pytest.importorskip("optimum.quanto")
+    from tokenizers import Tokenizer
+    from tokenizers.models import BPE
+    from transformers import PreTrainedTokenizerFast
+    from habitat.gpu import hf_loader
+
+    model_dir = tmp_path / "tiny-qwen2"
+    tiny().save_pretrained(model_dir)
+    tok = PreTrainedTokenizerFast(tokenizer_object=Tokenizer(BPE(vocab={"<unk>": 0, "<s>": 1, "</s>": 2}, merges=[])))
+    tok.save_pretrained(model_dir)
+
+    model, _ = hf_loader(str(model_dir), dtype="quanto-int4", device_map="cpu")
+    layers = decoder_layers(model)
+    assert len(layers) == 2
+    fired = []
+    handle = layers[0].register_forward_hook(lambda _mod, _inp, out: fired.append(out))
+    try:
+        out = logits(model)
+    finally:
+        handle.remove()
+    assert out.shape == (1, 5, 64)
+    assert len(fired) == 1

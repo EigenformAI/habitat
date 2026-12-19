@@ -45,7 +45,7 @@ def _afterlife(store: Path, *argv: str) -> dict:
 
 def _set_store_defaults(config_toml: Path, profile: dict | None = None) -> None:
     defaults = dict(STORE_DEFAULTS)
-    if sys.platform == "win32":
+    if sys.platform == "win32" or (profile and profile.get("device_map") == "cpu"):
         defaults["training_enabled"] = "false"
     if profile and profile.get("eval_probe_max_new_tokens"):
         defaults["probe_max_new_tokens"] = str(profile["eval_probe_max_new_tokens"])
@@ -81,7 +81,9 @@ def _write_auto_config(
     native = sys.platform == "win32"
     chosen_name = model_name or prof["name"]
     chosen_dtype = dtype or (prof["dtype"] if chosen_name == prof["name"] else infer_dtype(chosen_name, vram))
-    agent_names = agents or (["ash"] if native else ["ash", "birch"])
+    device_map = prof.get("device_map", "cuda")
+    training_enabled = (not native) and (device_map != "cpu")
+    agent_names = agents or (["ash"] if (native or device_map == "cpu") else ["ash", "birch"])
     commons = CommonsConfig()
     agent_blocks = "\n".join(
         f'[[agents]]\nname = "{name}"\nmemory_v2 = true\nposting_mode = "explicit"\n'
@@ -93,14 +95,14 @@ def _write_auto_config(
         f'[model]\n'
         f'name = "{chosen_name}"\n'
         f'dtype = "{chosen_dtype}"\n'
-        f'device_map = "cuda"\n'
+        f'device_map = "{device_map}"\n'
         f'max_new_tokens = {prof["max_new_tokens"]}\n'
         f'temperature = 0.7\n'
         f'context_tokens = {prof["context_tokens"]}\n'
         f'include_community = false\n'
         f'auto_extract_vectors = {str(native).lower()}\n\n'
         f'[training]\n'
-        f'enabled = {str(not native).lower()}\n'
+        f'enabled = {str(training_enabled).lower()}\n'
         f'afterlife_bin = ".venv-train/bin/afterlife"\n'
         f'check_minutes = 5\n'
         f'allowed_hours = []\n\n'
@@ -133,7 +135,10 @@ def _prompt_interactive_config(config_path: Path) -> dict:
     native = sys.platform == "win32"
     cached = discover_cached_models()
 
-    print(f"\nDetected GPU VRAM: {vram:.1f} GB (recommended: {prof['name']} [{prof['dtype']}])")
+    if not native and vram <= 0.0:
+        print(f"\nNo CUDA GPU detected (CPU-only mode; recommended: {prof['name']} [{prof['dtype']}])")
+    else:
+        print(f"\nDetected GPU VRAM: {vram:.1f} GB (recommended: {prof['name']} [{prof['dtype']}])")
     options: list[tuple[str, str]] = []
     if native:
         options.append((prof["name"], f"{prof['name']} [recommended for native Windows]"))
@@ -141,7 +146,10 @@ def _prompt_interactive_config(config_path: Path) -> dict:
         if not native or m != prof["name"]:
             options.append((m, f"{m} [cached locally]"))
     if not native and prof["name"] not in cached:
-        options.append((prof["name"], f"{prof['name']} [download recommended]"))
+        tag = "recommended for CPU" if vram <= 0.0 else "download recommended"
+        options.append((prof["name"], f"{prof['name']} [{tag}]"))
+    if not native and vram <= 0.0 and "Qwen/Qwen3-1.7B" not in cached:
+        options.append(("Qwen/Qwen3-1.7B", "Qwen/Qwen3-1.7B [lightweight CPU alternative]"))
     options.append(("__custom__", "Enter a custom HuggingFace model ID"))
 
     print("\nChoose a model:")
@@ -158,7 +166,7 @@ def _prompt_interactive_config(config_path: Path) -> dict:
         chosen_model = input("HuggingFace model ID: ").strip() or prof["name"]
     chosen_dtype = prof["dtype"] if native and chosen_model == prof["name"] else infer_dtype(chosen_model, vram)
 
-    default_count = 1 if native else 2
+    default_count = 1 if (native or vram <= 0.0) else 2
     raw_count = input(f"\nHow many agents? (1-3) [{default_count}]: ").strip() or str(default_count)
     try:
         count = max(1, min(3, int(raw_count)))

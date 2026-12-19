@@ -15,6 +15,12 @@ def test_recommend_profile_tiers():
     assert p3080["dtype"] == "4bit"
     assert p3080["context_tokens"] < p4090["context_tokens"]
 
+    pcpu = recommend_profile(0.0)
+    assert pcpu["tier"] == "cpu"
+    assert pcpu["name"] == "Qwen/Qwen3-4B"
+    assert pcpu["dtype"] == "quanto-int4"
+    assert pcpu["device_map"] == "cpu"
+
 
 def test_commons_scrub_and_disabled(tmp_path):
     assert commons_tool.scrub_text("key sk-abcdefghijklmnop123456") == "key [redacted]"
@@ -170,6 +176,7 @@ def test_discover_cached_models_and_custom_config(tmp_path):
     assert discover_cached_models(tmp_path) == ["Qwen/Qwen3-32B-AWQ"]
     assert infer_dtype("Qwen/Qwen3-32B-AWQ", 24.0) == "fp16"
     assert infer_dtype("meta-llama/Llama-3.1-8B-Instruct", 12.0) == "4bit"
+    assert infer_dtype("Qwen/Qwen3-4B", 0.0) == "quanto-int4"
 
     cfg_path = tmp_path / "habitat.toml"
     cli._write_auto_config(cfg_path, model_name="Qwen/Qwen3-32B-AWQ", dtype="fp16", agents=["sol", "lyra", "fen"])

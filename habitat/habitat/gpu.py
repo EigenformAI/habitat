@@ -44,16 +44,28 @@ def recommend_profile(vram_gb: float) -> dict[str, Any]:
             "tier": "24gb+",
             "name": "Qwen/Qwen3-32B-AWQ",
             "dtype": "fp16",
+            "device_map": "cuda",
             "context_tokens": 8192,
             "max_new_tokens": 600,
             "eval_probe_max_new_tokens": 1024,
         }
+    if vram_gb > 0.0:
+        return {
+            "tier": "10-16gb",
+            "name": "meta-llama/Llama-3.1-8B-Instruct",
+            "dtype": "4bit",
+            "device_map": "cuda",
+            "context_tokens": 4096,
+            "max_new_tokens": 500,
+            "eval_probe_max_new_tokens": 512,
+        }
     return {
-        "tier": "10-16gb",
-        "name": "meta-llama/Llama-3.1-8B-Instruct",
-        "dtype": "4bit",
+        "tier": "cpu",
+        "name": "Qwen/Qwen3-4B",
+        "dtype": "quanto-int4",
+        "device_map": "cpu",
         "context_tokens": 4096,
-        "max_new_tokens": 500,
+        "max_new_tokens": 400,
         "eval_probe_max_new_tokens": 512,
     }
 
@@ -79,12 +91,23 @@ def discover_cached_models(hf_home: Optional[Path] = None) -> list[str]:
 
 
 def infer_dtype(model_name: str, vram_gb: float) -> str:
+    if vram_gb <= 0.0:
+        return "quanto-int4"
     low = model_name.lower()
     if "awq" in low:
         return "fp16"
     if "bnb-4bit" in low or vram_gb < 20.0:
         return "4bit"
     return "bf16"
+
+
+def _ensure_venv_bin_on_path() -> None:
+    import os
+    import sys
+    bin_dir = str(Path(sys.executable).parent)
+    path = os.environ.get("PATH", "")
+    if bin_dir not in path.split(os.pathsep):
+        os.environ["PATH"] = f"{bin_dir}{os.pathsep}{path}" if path else bin_dir
 
 
 def hf_loader(name: str, dtype: str = "bf16", device_map: str = "cuda"):
@@ -95,7 +118,21 @@ def hf_loader(name: str, dtype: str = "bf16", device_map: str = "cuda"):
         _acts.PytorchGELUTanh = _acts.GELUTanh
     from transformers import AutoModelForCausalLM, AutoTokenizer
     tokenizer = AutoTokenizer.from_pretrained(name)
-    if dtype == "4bit":
+    use_quanto = dtype in ("quanto-int4", "quanto-int8") or (
+        dtype == "4bit" and device_map == "cpu" and "bnb-4bit" not in name.lower()
+    )
+    if use_quanto:
+        _ensure_venv_bin_on_path()
+        from transformers import QuantoConfig
+        weights = "int8" if dtype == "quanto-int8" else "int4"
+        qcfg = QuantoConfig(weights=weights)
+        model = AutoModelForCausalLM.from_pretrained(
+            name,
+            quantization_config=qcfg,
+            torch_dtype=torch.bfloat16,
+            device_map=device_map,
+        )
+    elif dtype == "4bit":
         if "bnb-4bit" in name.lower():
             model = AutoModelForCausalLM.from_pretrained(name, device_map=device_map)
         else:

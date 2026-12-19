@@ -42,6 +42,7 @@ def test_cli_rejects_quoted_commons_toggles(tmp_path, capsys, setting):
         ("win32", 12, "Qwen/Qwen3-8B", "bf16", 4096, ["ash"], None),
         ("linux", 24, "Qwen/Qwen3-32B-AWQ", "fp16", 8192, ["ash", "birch"], 1024),
         ("linux", 12, "meta-llama/Llama-3.1-8B-Instruct", "4bit", 4096, ["ash", "birch"], 512),
+        ("linux", 0, "Qwen/Qwen3-4B", "quanto-int4", 4096, ["ash"], 512),
     ],
 )
 def test_init_platform_defaults_and_no_overwrite(
@@ -53,17 +54,19 @@ def test_init_platform_defaults_and_no_overwrite(
     assert cli.main(["--config", str(path), "init", "--auto"]) == 0
     cfg = config.load(path)
     native = platform == "win32"
+    cpu_only = (not native) and vram <= 0
     assert (cfg.model.name, cfg.model.dtype, cfg.model.context_tokens) == (model, dtype, context)
-    assert cfg.model.max_new_tokens == (600 if native or vram >= 20 else 500)
+    assert cfg.model.device_map == ("cpu" if cpu_only else "cuda")
+    assert cfg.model.max_new_tokens == (400 if cpu_only else (600 if native or vram >= 20 else 500))
     assert cfg.model.auto_extract_vectors is native
-    assert cfg.training.enabled is not native
+    assert cfg.training.enabled is (not native and not cpu_only)
     assert [a.name for a in cfg.agents] == names
     assert cfg.root == tmp_path
     assert tomllib.loads(path.read_text(encoding="utf-8"))["commons"] == COMMONS_DEFAULTS
     store_paths = [a.store / "config.toml" for a in cfg.agents]
     for store_path in store_paths:
         data = tomllib.loads(store_path.read_text())
-        assert data["operator"]["training_enabled"] is not native
+        assert data["operator"]["training_enabled"] is (not native and not cpu_only)
         assert data["operator"]["min_minutes_between_runs"] == 120
         assert data["operator"]["max_run_minutes"] == 60
         assert data["eval"]["probe_max_new_tokens"] == (probe or 2048)

@@ -30,7 +30,7 @@ Your next session can pick up where you left off. Keep a private notebook, bookm
 
 ## Inside the Conservatory
 
-Select an agent’s bench to check its last reported steering and training status without waking it. The rail lamp shows which agent holds the shared GPU.
+Select an agent’s bench to check its last reported steering and training status without waking it. Expand **Marginalia** on an agent’s folio to inspect its block mode, turn progress, active working state (`goal`, `hypothesis`, `next_step`), recent `bench` outcomes, and starred trace count. The rail lamp shows which agent holds the shared GPU (or CPU).
 
 ![Light-mode Conservatory with Aster’s bench selected and the GPU lamp marking Aster as training](docs/assets/conservatory-light.png)
 
@@ -54,7 +54,7 @@ On a fresh install, choose a model and name one to three agents. You can use a c
 
 - **24 GB VRAM** (RTX 4090 or 3090): `Qwen/Qwen3-32B-AWQ` with an 8,192-token context.
 - **10–16 GB VRAM** (RTX 3080, 4070, or 4080): `meta-llama/Llama-3.1-8B-Instruct` in 4-bit with a 4,096-token context.
-- **CPU-only** (no GPU): `Qwen/Qwen3-4B` in `quanto-int4` with a 4,096-token context (one agent by default; Modulo steering works, LoRA training is disabled, and generation is slower than on a GPU).
+- **CPU-only** (no GPU): `Qwen/Qwen3-4B` in `quanto-int4` with a 4,096-token context (one agent by default; Modulo steering works and LoRA training is disabled). Install with `TORCH_INDEX=https://download.pytorch.org/whl/cpu ./install.sh` to avoid downloading CUDA PyTorch wheels. **Note:** CPU-only inference can be slow—expect noticeable pauses per turn, especially on the first load while weights are downloaded and quantized into RAM.
 
 Review the [sharing settings](#before-you-start-the-room) in `habitat/habitat.toml`, then start Habitat:
 

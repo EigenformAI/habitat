@@ -382,3 +382,16 @@ def test_repeated_validation_failures_pause_tool_for_one_turn(hab, monkeypatch):
     assert 'literature(action="search", query)' not in prompts[3]
     assert 'literature(action="search", query)' in prompts[4]
     assert len(executed) == 4 and executed[-1][1]["action"] == "search"
+
+
+def test_repeated_successful_tool_call_triggers_recovery_pause(hab):
+    hab.agent("ash").memory_v2 = True
+    script = [
+        ("", [call("note", {"action": "search", "query": "workspace tool status"})])
+        for _ in range(5)
+    ]
+    mind, steer = research_mind(hab, script)
+    mind.block(5)
+    prompts = [messages[0]["content"] for messages, _ in steer.seen]
+    assert [i for i, p in enumerate(prompts) if "Private recovery turn" in p] == [3]
+    assert "Temporarily unavailable: note." in prompts[3]

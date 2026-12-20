@@ -89,6 +89,15 @@ TOOL_EXAMPLES = {
     "self_instructions": {"action": "replace", "text": "Your operating notes"},
 }
 FAILURE_LIMIT = 3
+REPEAT_CALL_LIMIT = 3
+READ_LOOP_LIMIT = 5
+READ_LOOP_ACTIONS: dict[str, set[str | None]] = {
+    "note": {"search", "read", "list"},
+    "commons": {"read", "search"},
+    "feed": {"list", "read"},
+    "literature": {"search", None},
+    "help": {None, "tool", "vector"},
+}
 
 BLOCK_MODES = ("experiment", "build", "consolidate")
 MODE_TOOLS: dict[str, set[str]] = {
@@ -617,6 +626,8 @@ class ResearchMind(SoloMind):
         all_known = set(TOOL_EXAMPLES) | {"note", "star", "feed", "commons", "blog"}
         mode_blocked = (all_known - allowed) if allowed is not None else set()
         streaks: dict[tuple[str, str], int] = {}
+        call_streaks: dict[tuple[str, str], int] = {}
+        read_streaks: dict[tuple[str, str], int] = {}
         last_rejections: dict[tuple[str, str], str] = {}
         paused: set[str] = set()
         for step in range(turns):
@@ -699,8 +710,30 @@ class ResearchMind(SoloMind):
                 }, ensure_ascii=False)})
             recovery = sorted(paused)
             last_rejections = rejections
+            turn_calls: set[tuple[str, str]] = set()
+            turn_reads: set[tuple[str, str]] = set()
+            for item in result.tool_results:
+                if item.name in paused:
+                    continue
+                iargs = item.arguments if isinstance(item.arguments, dict) else {}
+                turn_calls.add((item.name, json.dumps(iargs, sort_keys=True)))
+                if item.name in READ_LOOP_ACTIONS and iargs.get("action") in READ_LOOP_ACTIONS[item.name]:
+                    turn_reads.add((item.name, str(iargs.get("action") or "")))
+            for call in result.other_tool_calls:
+                if call.name in paused:
+                    continue
+                cargs = call.arguments if isinstance(call.arguments, dict) else {}
+                turn_calls.add((call.name, json.dumps(cargs, sort_keys=True)))
+                if call.name in READ_LOOP_ACTIONS and cargs.get("action") in READ_LOOP_ACTIONS[call.name]:
+                    turn_reads.add((call.name, str(cargs.get("action") or "")))
+            call_streaks = {k: call_streaks.get(k, 0) + 1 for k in turn_calls}
+            read_streaks = {k: read_streaks.get(k, 0) + 1 for k in turn_reads}
             streaks = {failure: streaks.get(failure, 0) + 1 for failure in failures}
-            paused = {name for (name, _), count in streaks.items() if count >= FAILURE_LIMIT}
+            paused = (
+                {name for (name, _), count in streaks.items() if count >= FAILURE_LIMIT}
+                | {name for (name, _), count in call_streaks.items() if count >= REPEAT_CALL_LIMIT}
+                | {name for (name, _), count in read_streaks.items() if count >= READ_LOOP_LIMIT}
+            )
             for i in range(start + 1, len(s.messages)):
                 s.messages[i] = self._record_result(s.messages[i])
             self._save_transcript()

@@ -396,3 +396,18 @@ def test_repeated_successful_tool_call_triggers_recovery_pause(hab):
     assert [i for i, p in enumerate(prompts) if "Private recovery turn" in p] == [3, 4]
     assert "Temporarily unavailable: note." in prompts[3]
     assert "Temporarily unavailable: note." in prompts[4]
+
+
+def test_alternating_loop_triggers_sticky_pause_and_mode_prompt_excludes_unavailable_tools(hab):
+    hab.agent("ash").memory_v2 = True
+    script = []
+    for _ in range(4):
+        script.append(("", [call("workspace", {"action": "list", "workspace": "study"})]))
+        script.append(("", [call("note", {"action": "search", "query": "workspace tool status"})]))
+    mind, steer = research_mind(hab, script)
+    mind.block(8)
+    prompts = [messages[0]["content"] for messages, _ in steer.seen]
+    assert "Tools from other modes (`workspace`" in prompts[0]
+    assert "write and run Python scripts" not in prompts[0]
+    # Both workspace (3rd identical call at turn 4) and note (3rd identical call at turn 5) are sticky-paused by turn 6.
+    assert "Temporarily unavailable: note, workspace." in prompts[6]

@@ -55,6 +55,27 @@ FIVE_TURNS = (
     "message for a peer, or publish an artifact you're ready to share. It's fine to stop without sharing."
 )
 
+MODE_PROMPTS: dict[str, str] = {
+    "experiment": (
+        "No user is waiting and no task is assigned. Your goal is to make real discoveries with activation steering.\n"
+        "Block mode: experiment — focus on `create`, `steer`, `drop`, `bench`, `report`, and `note`. "
+        "Tools from other modes (`workspace`, `literature`, `star`, `commons`, `self_instructions`) are NOT available in this block; "
+        'call `rest(next_mode="build"|"consolidate")` when you want to switch.'
+    ),
+    "build": (
+        "No user is waiting and no task is assigned. Your goal is to build and test code, tools, and artifacts.\n"
+        "Block mode: build — focus on `workspace`, `literature`, `artifact`, `library`, `research`, `note`, and `star`. "
+        "Tools from other modes (`create`, `steer`, `bench`, `commons`, `self_instructions`) are NOT available in this block; "
+        'call `rest(next_mode="experiment"|"consolidate")` when you want to switch.'
+    ),
+    "consolidate": (
+        "No user is waiting and no task is assigned. Your goal is to distill what you learned and share what holds up.\n"
+        "Block mode: consolidate — focus on `star`, `self_instructions`, `commons`, `blog`, `post`, `feed`, and `note`. "
+        "Tools from other modes (`workspace`, `literature`, `create`, `steer`, `bench`) are NOT available in this block; "
+        'call `rest(next_mode="experiment"|"build")` when you want to switch.'
+    ),
+}
+
 WORKSHOP_PROMPT = (
     "No user is waiting and no task is assigned. Your goal is to make real discoveries and build tools, "
     "steering vectors, and habits your future self will be proud to own and use.\n"
@@ -275,15 +296,13 @@ class ResearchMind(SoloMind):
                 extra_tools.append('commons(action="read"|"post", title, body, tags)')
             tlist = _tool_list(paused or set(), discord_available=self.read_discord is not None, allowed=allowed_tools)
             all_tools = "; ".join([p for p in (tlist, *extra_tools) if p])
-            mode_line = (
-                f'Block mode: {mode} (pass next_mode="experiment"|"build"|"consolidate" to rest() to pick the next focus; max 2 in a row).\n'
-                if mode else ""
+            body_intro = MODE_PROMPTS[mode] if mode in MODE_PROMPTS else (
+                WORKSHOP_PROMPT + (f'\nBlock mode: {mode}.' if mode else "")
             )
             return (
                 f"You are {self.agent.name}, running locally as {self.agent.model_name(self.hab.model.name)}. "
                 f"Peers in nearby rooms: {peers}.\n"
-                f"{WORKSHOP_PROMPT}\n"
-                f"{mode_line}"
+                f"{body_intro}\n"
                 f"Tools: {all_tools}.\n"
                 'Write one JSON call on its own line, e.g. {"name":"help","arguments":{"tool":"create"}}.'
                 + commons_notice
@@ -628,6 +647,9 @@ class ResearchMind(SoloMind):
         streaks: dict[tuple[str, str], int] = {}
         call_streaks: dict[tuple[str, str], int] = {}
         read_streaks: dict[tuple[str, str], int] = {}
+        block_failures: dict[str, int] = {}
+        block_calls: dict[tuple[str, str], int] = {}
+        block_reads: dict[tuple[str, str], int] = {}
         last_rejections: dict[tuple[str, str], str] = {}
         sticky_paused: set[str] = set()
         paused: set[str] = set()
@@ -729,10 +751,19 @@ class ResearchMind(SoloMind):
                     turn_reads.add((call.name, str(cargs.get("action") or "")))
             call_streaks = {k: call_streaks.get(k, 0) + 1 for k in turn_calls}
             read_streaks = {k: read_streaks.get(k, 0) + 1 for k in turn_reads}
+            for k in turn_calls:
+                block_calls[k] = block_calls.get(k, 0) + 1
+            for k in turn_reads:
+                block_reads[k] = block_reads.get(k, 0) + 1
+            for fname, _ in failures:
+                block_failures[fname] = block_failures.get(fname, 0) + 1
             streaks = {failure: streaks.get(failure, 0) + 1 for failure in failures}
             sticky_paused |= (
                 {name for (name, _), count in call_streaks.items() if count >= REPEAT_CALL_LIMIT}
                 | {name for (name, _), count in read_streaks.items() if count >= READ_LOOP_LIMIT}
+                | {name for (name, _), count in block_calls.items() if count >= REPEAT_CALL_LIMIT}
+                | {name for (name, _), count in block_reads.items() if count >= READ_LOOP_LIMIT}
+                | {name for name, count in block_failures.items() if count >= FAILURE_LIMIT + 1}
             )
             paused = sticky_paused | {name for (name, _), count in streaks.items() if count >= FAILURE_LIMIT}
             for i in range(start + 1, len(s.messages)):

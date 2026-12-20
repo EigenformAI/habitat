@@ -346,11 +346,16 @@ class WebHabitat:
                 self._replied_msg_ids.add(msg_id)
                 self._post_room(agent, reply)
 
+    def _between_turns(self) -> None:
+        self._drain_quick_replies()
+        if self.loop is not None:
+            self.loop.call_soon_threadsafe(lambda: self._broadcast("state", self.snapshot()))
+
     async def _wake_once(self, agent: AgentConfig, reason: str) -> None:
         self.last_wake_info[agent.name] = {"reason": reason, "at": datetime.now(timezone.utc).isoformat()}
         await self.broker.run(
             f"research:{agent.name}",
-            lambda: self.minds[agent.name].block(25, between_turns=self._drain_quick_replies),
+            lambda: self.minds[agent.name].block(25, between_turns=self._between_turns),
         )
         self._drain_quick_replies()
         self._broadcast("state", self.snapshot())

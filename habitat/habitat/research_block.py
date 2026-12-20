@@ -629,6 +629,7 @@ class ResearchMind(SoloMind):
         call_streaks: dict[tuple[str, str], int] = {}
         read_streaks: dict[tuple[str, str], int] = {}
         last_rejections: dict[tuple[str, str], str] = {}
+        sticky_paused: set[str] = set()
         paused: set[str] = set()
         for step in range(turns):
             if stopping():
@@ -729,11 +730,11 @@ class ResearchMind(SoloMind):
             call_streaks = {k: call_streaks.get(k, 0) + 1 for k in turn_calls}
             read_streaks = {k: read_streaks.get(k, 0) + 1 for k in turn_reads}
             streaks = {failure: streaks.get(failure, 0) + 1 for failure in failures}
-            paused = (
-                {name for (name, _), count in streaks.items() if count >= FAILURE_LIMIT}
-                | {name for (name, _), count in call_streaks.items() if count >= REPEAT_CALL_LIMIT}
+            sticky_paused |= (
+                {name for (name, _), count in call_streaks.items() if count >= REPEAT_CALL_LIMIT}
                 | {name for (name, _), count in read_streaks.items() if count >= READ_LOOP_LIMIT}
             )
+            paused = sticky_paused | {name for (name, _), count in streaks.items() if count >= FAILURE_LIMIT}
             for i in range(start + 1, len(s.messages)):
                 s.messages[i] = self._record_result(s.messages[i])
             self._save_transcript()

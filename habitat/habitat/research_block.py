@@ -129,9 +129,10 @@ MODE_TOOLS: dict[str, set[str]] = {
 LITE_TOOLS: set[str] = {"create", "steer", "drop", "bench", "note", "post", "rest", "help"}
 LITE_PROMPT = (
     "No user is waiting and no task is assigned. Your goal is to explore activation steering.\n"
-    "You have one flat set of tools every block: `create`, `steer`, `drop`, `bench`, `note`, `post`, `rest`, and `help`.\n"
-    "Create steering vectors with `create`, apply them to yourself with `steer`, test them with `bench`, "
-    "or chat in the room with `post`."
+    "A steering vector shifts your own style or reasoning by contrasting two short descriptions (`more` vs `less`, "
+    "e.g. concise vs wordy). Make one with `create`, dial it up or down on yourself with `steer(concept, strength)`, "
+    "compare steered vs unsteered answers with `bench`, or chat in the room with `post`.\n"
+    "You have one flat set of tools every block: `create`, `steer`, `drop`, `bench`, `note`, `post`, `rest`, and `help`."
 )
 
 

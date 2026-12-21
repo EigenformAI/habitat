@@ -310,12 +310,17 @@ class ResearchMind(SoloMind):
                 else MODE_PROMPTS[mode] if mode in MODE_PROMPTS
                 else WORKSHOP_PROMPT + (f'\nBlock mode: {mode}.' if mode else "")
             )
+            example_call = (
+                '{"name":"create","arguments":{"concept":"conciseness","more":"You answer in one crisp sentence.","less":"You ramble with filler."}}'
+                if self.hab.model.lite
+                else '{"name":"help","arguments":{"tool":"create"}}'
+            )
             return (
                 f"You are {self.agent.name}, running locally as {self.agent.model_name(self.hab.model.name)}. "
                 f"Peers in nearby rooms: {peers}.\n"
                 f"{body_intro}\n"
                 f"Tools: {all_tools}.\n"
-                'Write one JSON call on its own line, e.g. {"name":"help","arguments":{"tool":"create"}}.'
+                f"Write one JSON call on its own line, e.g. {example_call}."
                 + commons_notice
                 + (f"\n{notice}" if notice else "")
                 + (f"\n\nThe following was written by you in a previous session:\n{self.instructions}" if self.instructions else "")

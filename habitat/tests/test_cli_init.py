@@ -59,6 +59,7 @@ def test_init_platform_defaults_and_no_overwrite(
     assert cfg.model.device_map == ("cpu" if cpu_only else "cuda")
     assert cfg.model.max_new_tokens == (400 if cpu_only else (600 if native or vram >= 20 else 500))
     assert cfg.model.auto_extract_vectors is native
+    assert cfg.model.lite is cpu_only
     assert cfg.training.enabled is (not native and not cpu_only)
     assert [a.name for a in cfg.agents] == names
     expected_wake = (2, 5) if len(names) == 1 else (20, 45)

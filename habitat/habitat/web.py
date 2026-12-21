@@ -353,9 +353,10 @@ class WebHabitat:
 
     async def _wake_once(self, agent: AgentConfig, reason: str) -> None:
         self.last_wake_info[agent.name] = {"reason": reason, "at": datetime.now(timezone.utc).isoformat()}
+        turns = 8 if self.cfg.model.lite else 25
         await self.broker.run(
             f"research:{agent.name}",
-            lambda: self.minds[agent.name].block(25, between_turns=self._between_turns),
+            lambda: self.minds[agent.name].block(turns, between_turns=self._between_turns),
         )
         self._drain_quick_replies()
         self._broadcast("state", self.snapshot())

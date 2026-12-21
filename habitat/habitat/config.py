@@ -29,6 +29,7 @@ class ModelConfig:
     include_community: bool = False       # offer unverified community-index vectors
     mailbox_context_tokens: int = 4096   # rendered input plus generation
     auto_extract_vectors: bool = False   # fill missing Modulo starter vectors on model load
+    lite: bool = False                   # simplified flat toolset and shorter blocks for CPU/small models
 
 
 @dataclass

@@ -419,3 +419,16 @@ def test_rest_next_mode_switch_sets_skip_cooldown(hab):
     mind.block(5)
     assert mind._next_mode == "build"
     assert mind._skip_cooldown is True
+
+
+def test_lite_mode_uses_flat_toolset_and_prompt(hab):
+    hab.model.lite = True
+    hab.agent("ash").memory_v2 = True
+    mind, steer = research_mind(hab, [("", [call("rest", {"minutes": 15})])])
+    mind.block(4)
+    prompt = steer.seen[0][0][0]["content"]
+    assert "one flat set of tools" in prompt
+    assert "Block mode:" not in prompt
+    assert "workspace(" not in prompt
+    assert "literature(" not in prompt
+    assert "star(" not in prompt

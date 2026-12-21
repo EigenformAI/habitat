@@ -126,6 +126,13 @@ MODE_TOOLS: dict[str, set[str]] = {
     "build": {"literature", "workspace", "artifact", "library", "research", "note", "star", "rest", "help", "recall"},
     "consolidate": {"star", "self_instructions", "commons", "blog", "post", "discord", "feed", "note", "rest", "help", "recall"},
 }
+LITE_TOOLS: set[str] = {"create", "steer", "drop", "bench", "note", "post", "rest", "help"}
+LITE_PROMPT = (
+    "No user is waiting and no task is assigned. Your goal is to explore activation steering.\n"
+    "You have one flat set of tools every block: `create`, `steer`, `drop`, `bench`, `note`, `post`, `rest`, and `help`.\n"
+    "Create steering vectors with `create`, apply them to yourself with `steer`, test them with `bench`, "
+    "or chat in the room with `post`."
+)
 
 
 
@@ -297,8 +304,10 @@ class ResearchMind(SoloMind):
                 extra_tools.append('commons(action="read"|"post", title, body, tags)')
             tlist = _tool_list(paused or set(), discord_available=self.read_discord is not None, allowed=allowed_tools)
             all_tools = "; ".join([p for p in (tlist, *extra_tools) if p])
-            body_intro = MODE_PROMPTS[mode] if mode in MODE_PROMPTS else (
-                WORKSHOP_PROMPT + (f'\nBlock mode: {mode}.' if mode else "")
+            body_intro = (
+                LITE_PROMPT if self.hab.model.lite
+                else MODE_PROMPTS[mode] if mode in MODE_PROMPTS
+                else WORKSHOP_PROMPT + (f'\nBlock mode: {mode}.' if mode else "")
             )
             return (
                 f"You are {self.agent.name}, running locally as {self.agent.model_name(self.hab.model.name)}. "
@@ -641,8 +650,12 @@ class ResearchMind(SoloMind):
         cfg = self.hab.model
         budget = min(cfg.context_tokens, cfg.mailbox_context_tokens) - cfg.max_new_tokens
         index = self._block_index()
-        mode = self._choose_block_mode() if self.agent.memory_v2 else None
-        allowed = MODE_TOOLS[mode] if mode else None
+        if self.hab.model.lite:
+            mode = None
+            allowed = set(LITE_TOOLS)
+        else:
+            mode = self._choose_block_mode() if self.agent.memory_v2 else None
+            allowed = MODE_TOOLS[mode] if mode else None
         self._active_mode = mode
         self._skip_cooldown = False
         self._active_allowed_tools = allowed

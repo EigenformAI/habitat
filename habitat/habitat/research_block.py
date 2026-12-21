@@ -187,6 +187,7 @@ class ResearchMind(SoloMind):
         self.instruction_dir = agent.transcripts / "self-instructions"
         self._mode_history: list[str] = []
         self._next_mode: str | None = None
+        self._skip_cooldown: bool = False
         self._active_mode: str | None = None
         self._active_allowed_tools: set[str] | None = None
         self.instructions = ""
@@ -453,6 +454,8 @@ class ResearchMind(SoloMind):
                 else:
                     self._next_mode = next_mode
                     msg += f" (Next block mode set to {next_mode!r}.)"
+                if self._next_mode != self._active_mode:
+                    self._skip_cooldown = True
             return ok, msg
         if name == "literature":
             if args.get("action") == "search":
@@ -641,6 +644,7 @@ class ResearchMind(SoloMind):
         mode = self._choose_block_mode() if self.agent.memory_v2 else None
         allowed = MODE_TOOLS[mode] if mode else None
         self._active_mode = mode
+        self._skip_cooldown = False
         self._active_allowed_tools = allowed
         all_known = set(TOOL_EXAMPLES) | {"note", "star", "feed", "commons", "blog"}
         mode_blocked = (all_known - allowed) if allowed is not None else set()

@@ -381,6 +381,11 @@ class WebHabitat:
                 self.last_error = f"{agent.name}: {type(exc).__name__}: {exc}"
                 log.exception("%s: wake failed", agent.name)
                 self._broadcast("state", self.snapshot())
+            mind = self.minds[agent.name]
+            if getattr(mind, "_skip_cooldown", False):
+                mind._skip_cooldown = False
+                self.wake_reasons.setdefault(agent.name, f"Mode switch ({mind._next_mode})")
+                continue
             try:
                 await asyncio.wait_for(self.wake_events[agent.name].wait(), timeout=random.uniform(lo, hi) * 60)
                 self.wake_events[agent.name].clear()

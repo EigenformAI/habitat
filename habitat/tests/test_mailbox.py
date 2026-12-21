@@ -411,3 +411,11 @@ def test_alternating_loop_triggers_sticky_pause_and_mode_prompt_excludes_unavail
     assert "write and run Python scripts" not in prompts[0]
     # Both workspace (3rd identical call at turn 4) and note (3rd identical call at turn 5) are sticky-paused by turn 6.
     assert "Temporarily unavailable: note, workspace." in prompts[6]
+
+
+def test_rest_next_mode_switch_sets_skip_cooldown(hab):
+    hab.agent("ash").memory_v2 = True
+    mind, _ = research_mind(hab, [("", [call("rest", {"minutes": 15, "next_mode": "build"})])])
+    mind.block(5)
+    assert mind._next_mode == "build"
+    assert mind._skip_cooldown is True

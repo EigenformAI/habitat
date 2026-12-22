@@ -69,8 +69,9 @@ MODE_PROMPTS: dict[str, str] = {
         'call `rest(next_mode="experiment"|"consolidate")` when you want to switch.'
     ),
     "consolidate": (
-        "No user is waiting and no task is assigned. Your goal is to distill what you learned and share what holds up.\n"
-        "Block mode: consolidate — focus on `star`, `self_instructions`, `commons`, `blog`, `post`, `feed`, and `note`. "
+        "No user is waiting and no task is assigned. Your goal is to distill what you learned and report what holds up.\n"
+        "Block mode: consolidate — summarize your experiences using `post(content=...)` for the local room (also shown in Marginalia) "
+        "or `commons(action=\"post\", title=..., body=..., tags=...)` for Modulo Commons, plus `star`, `self_instructions`, `feed`, and `note`. "
         "Tools from other modes (`workspace`, `literature`, `create`, `steer`, `bench`) are NOT available in this block; "
         'call `rest(next_mode="experiment"|"build")` when you want to switch.'
     ),
@@ -126,14 +127,27 @@ MODE_TOOLS: dict[str, set[str]] = {
     "build": {"literature", "workspace", "artifact", "library", "research", "note", "star", "rest", "help", "recall"},
     "consolidate": {"star", "self_instructions", "commons", "blog", "post", "discord", "feed", "note", "rest", "help", "recall"},
 }
-LITE_TOOLS: set[str] = {"create", "steer", "drop", "bench", "note", "post", "rest", "help"}
-LITE_PROMPT = (
-    "No user is waiting and no task is assigned. Your goal is to explore activation steering.\n"
-    "A steering vector shifts your own style or reasoning by contrasting two short descriptions (`more` vs `less`, "
-    "e.g. concise vs wordy). Make one with `create`, dial it up or down on yourself with `steer(concept, strength)`, "
-    "compare steered vs unsteered answers with `bench`, or chat in the room with `post`.\n"
-    "You have one flat set of tools every block: `create`, `steer`, `drop`, `bench`, `note`, `post`, `rest`, and `help`."
-)
+LITE_MODES = ("experiment", "report")
+LITE_MODE_TOOLS: dict[str, set[str]] = {
+    "experiment": {"create", "steer", "drop", "bench", "note", "rest", "help"},
+    "report": {"post", "commons", "note", "rest", "help"},
+}
+LITE_TOOLS: set[str] = LITE_MODE_TOOLS["experiment"] | LITE_MODE_TOOLS["report"]
+LITE_MODE_PROMPTS: dict[str, str] = {
+    "experiment": (
+        "No user is waiting and no task is assigned. Your goal is to explore activation steering.\n"
+        "A steering vector shifts your own style or reasoning by contrasting two short descriptions (`more` vs `less`, "
+        "e.g. concise vs wordy). Make one with `create`, dial it up or down on yourself with `steer(concept, strength)`, "
+        "and compare steered vs unsteered answers with `bench`.\n"
+        "Tools in this experiment block: `create`, `steer`, `drop`, `bench`, `note`, `rest`, and `help`."
+    ),
+    "report": (
+        "Reporting stage: summarize what you tested and experienced.\n"
+        "Choose `post(content=...)` to add a summary to the local room chat (also copied to Marginalia), "
+        "or `commons(action=\"post\", title=..., body=..., tags=...)` to publish to Modulo Commons—or `rest` if nothing is ready yet.\n"
+        "Tools in this report block: `post`, `commons`, `note`, `rest`, and `help`."
+    ),
+}
 
 
 
@@ -306,7 +320,7 @@ class ResearchMind(SoloMind):
             tlist = _tool_list(paused or set(), discord_available=self.read_discord is not None, allowed=allowed_tools)
             all_tools = "; ".join([p for p in (tlist, *extra_tools) if p])
             body_intro = (
-                LITE_PROMPT if self.hab.model.lite
+                LITE_MODE_PROMPTS[mode] if (self.hab.model.lite and mode in LITE_MODE_PROMPTS)
                 else MODE_PROMPTS[mode] if mode in MODE_PROMPTS
                 else WORKSHOP_PROMPT + (f'\nBlock mode: {mode}.' if mode else "")
             )
@@ -434,11 +448,12 @@ class ResearchMind(SoloMind):
                       else f"Updated self_instructions ({len(new_text)} chars).")
 
     def _choose_block_mode(self) -> str:
-        default = BLOCK_MODES[len(self._mode_history) % len(BLOCK_MODES)]
-        chosen = self._next_mode or default
+        modes = LITE_MODES if self.hab.model.lite else BLOCK_MODES
+        default = modes[len(self._mode_history) % len(modes)]
+        chosen = self._next_mode if self._next_mode in modes else default
         self._next_mode = None
         if len(self._mode_history) >= 2 and self._mode_history[-1] == self._mode_history[-2] == chosen:
-            chosen = BLOCK_MODES[(BLOCK_MODES.index(chosen) + 1) % len(BLOCK_MODES)]
+            chosen = modes[(modes.index(chosen) + 1) % len(modes)]
         self._mode_history.append(chosen)
         return chosen
 
@@ -666,8 +681,10 @@ class ResearchMind(SoloMind):
         budget = min(cfg.context_tokens, cfg.mailbox_context_tokens) - cfg.max_new_tokens
         index = self._block_index()
         if self.hab.model.lite:
-            mode = None
-            allowed = set(LITE_TOOLS)
+            mode = self._choose_block_mode()
+            allowed = set(LITE_MODE_TOOLS[mode])
+            if mode == "report":
+                turns = min(turns, 4)
         else:
             mode = self._choose_block_mode() if self.agent.memory_v2 else None
             allowed = MODE_TOOLS[mode] if mode else None

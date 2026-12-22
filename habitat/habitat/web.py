@@ -145,6 +145,7 @@ def _agent_telemetry(agent: AgentConfig) -> dict[str, Any]:
         "budget": 0,
         "last_turn_at": None,
         "last_snippet": "",
+        "last_report": "",
         "starred_count": 0,
         "recent_bench": [],
         "created_vectors": [],
@@ -194,6 +195,13 @@ def _agent_telemetry(agent: AgentConfig) -> dict[str, Any]:
                     "ok": ok,
                     "message": summary,
                 })
+                if name == "post" and ok and args.get("content"):
+                    out["last_report"] = str(args["content"]).strip()[:240]
+                elif name == "commons" and ok and args.get("action") == "post":
+                    title = str(args.get("title") or "").strip()
+                    body = str(args.get("body") or "").strip()
+                    rep = f"[Commons] {title}: {body}" if title else f"[Commons] {body}"
+                    out["last_report"] = rep[:240]
                 if name == "star" and ok and args.get("action") == "star":
                     starred += 1
                 elif name == "bench" and ok:
@@ -311,6 +319,7 @@ class WebHabitat:
                 "budget": tel["budget"],
                 "last_turn_at": tel["last_turn_at"],
                 "last_snippet": tel["last_snippet"],
+                "last_report": tel["last_report"],
                 "starred_count": tel["starred_count"],
                 "recent_bench": tel["recent_bench"],
                 "created_vectors": tel["created_vectors"],

@@ -425,13 +425,20 @@ def test_lite_mode_uses_flat_toolset_and_prompt(hab):
     hab.model.lite = True
     hab.agent("ash").memory_v2 = True
     mind, steer = research_mind(hab, [("", [call("rest", {"minutes": 15})])])
-    mind.block(4)
+    mind.block(8)
     prompt = steer.seen[0][0][0]["content"]
-    assert "one flat set of tools" in prompt
-    assert "Block mode:" not in prompt
+    assert "Tools in this experiment block:" in prompt
     assert "workspace(" not in prompt
     assert "literature(" not in prompt
     assert "star(" not in prompt
+    # Next block in lite mode switches to the dedicated reporting stage.
+    mind2, steer2 = research_mind(hab, [("", [call("rest", {"minutes": 15})])])
+    mind2._mode_history = list(mind._mode_history)
+    mind2.block(8)
+    report_prompt = steer2.seen[0][0][0]["content"]
+    assert "Reporting stage:" in report_prompt
+    assert "commons(" in report_prompt
+    assert "post(" in report_prompt
 
 
 def test_quick_reply_applies_active_steering_context(hab):

@@ -573,6 +573,7 @@ class ResearchMind(SoloMind):
 
     def quick_reply(self, author: str, content: str, recent_room: str = "") -> str:
         """Generate a short in-character reply without mutating the research session."""
+        from contextlib import nullcontext
         import re as _re
         import torch
         from habitat import training
@@ -625,8 +626,16 @@ class ResearchMind(SoloMind):
             if do_sample:
                 gen_kwargs["temperature"] = cfg.temperature
                 gen_kwargs["top_p"] = cfg.top_p
-            with torch.no_grad():
-                out = model.generate(**inputs, **gen_kwargs)
+            steer = self.session.steer if self.session is not None else None
+            if steer is not None:
+                steer.model = model
+            try:
+                ctx = steer._build_steering_context(inputs["input_ids"].shape[1]) if steer is not None else nullcontext()
+                with ctx, torch.no_grad():
+                    out = model.generate(**inputs, **gen_kwargs)
+            finally:
+                if steer is not None:
+                    steer.model = None
             reply = tok.decode(out[0][inputs["input_ids"].shape[1]:], skip_special_tokens=True)
         reply = _re.sub(r"<think>.*?</think>", "", reply, flags=_re.DOTALL).strip()
         return reply

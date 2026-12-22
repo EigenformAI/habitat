@@ -432,3 +432,41 @@ def test_lite_mode_uses_flat_toolset_and_prompt(hab):
     assert "workspace(" not in prompt
     assert "literature(" not in prompt
     assert "star(" not in prompt
+
+
+def test_quick_reply_applies_active_steering_context(hab):
+    from contextlib import contextmanager
+    import torch
+
+    mind, steer = research_mind(hab, [])
+    mind.start_session("private")
+    entered = []
+
+    @contextmanager
+    def fake_ctx(prompt_len):
+        entered.append(prompt_len)
+        yield
+
+    steer._build_steering_context = fake_ctx
+
+    class FakeTok:
+        eos_token_id = 0
+        def apply_chat_template(self, msgs, **_kw):
+            return "prompt"
+        def __call__(self, _prompt, **_kw):
+            return {"input_ids": torch.tensor([[1, 2, 3]])}
+        def decode(self, ids, **_kw):
+            return "steered reply"
+
+    class FakeModel:
+        def parameters(self):
+            return iter([torch.zeros(1)])
+        def generate(self, **_kw):
+            return torch.tensor([[1, 2, 3, 4, 5]])
+
+    mind.host.base = mind.host.model = FakeModel()
+    mind.host.tokenizer = FakeTok()
+    reply = mind.quick_reply("operator", "hey ash")
+    assert reply == "steered reply"
+    assert entered == [3]
+    assert steer.model is None

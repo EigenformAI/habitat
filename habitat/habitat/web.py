@@ -91,6 +91,51 @@ class LocalRoom:
         return [m for m in self.messages if m.id > last_seen_id][-self.history_limit:]
 
 
+def _raw_call_args(raw_output: str, tool_name: str | None) -> dict[str, Any]:
+    if not raw_output or not tool_name:
+        return {}
+    cleaned = re.sub(r"<think>.*?</think>", "", raw_output, flags=re.DOTALL)
+    for line in cleaned.splitlines():
+        line = line.strip()
+        if not line.startswith("{"):
+            continue
+        try:
+            obj = json.loads(line)
+        except ValueError:
+            continue
+        if isinstance(obj, dict) and obj.get("name") == tool_name and isinstance(obj.get("arguments"), dict):
+            return obj["arguments"]
+    return {}
+
+
+def _format_call_summary(name: str | None, args: dict[str, Any], action: str | None) -> str:
+    bits: list[str] = []
+    act = action or args.get("action")
+    if act:
+        bits.append(str(act))
+    if args.get("concept"):
+        s = f" @ {args['strength']}" if args.get("strength") is not None else ""
+        bits.append(f"{args['concept']}{s}")
+    elif args.get("guess"):
+        bits.append(f"guess={args['guess']}")
+    elif args.get("tool"):
+        bits.append(f"tool={args['tool']}")
+    elif args.get("vector"):
+        bits.append(f"vector={args['vector']}")
+    elif args.get("minutes") is not None and name == "rest":
+        bits.append(f"{args['minutes']}m")
+    return " · ".join(bits)
+
+
+def _prose_snippet(raw_output: str) -> str:
+    if not raw_output:
+        return ""
+    cleaned = re.sub(r"<think>.*?</think>", "", raw_output, flags=re.DOTALL)
+    lines = [ln.strip() for ln in cleaned.splitlines() if ln.strip() and not ln.strip().startswith("{")]
+    text = " ".join(lines).strip()
+    return (text[:117] + "...") if len(text) > 120 else text
+
+
 def _agent_telemetry(agent: AgentConfig) -> dict[str, Any]:
     out: dict[str, Any] = {
         "steering": {},
@@ -99,6 +144,7 @@ def _agent_telemetry(agent: AgentConfig) -> dict[str, Any]:
         "turn": 0,
         "budget": 0,
         "last_turn_at": None,
+        "last_snippet": "",
         "starred_count": 0,
         "recent_bench": [],
         "created_vectors": [],
@@ -130,18 +176,23 @@ def _agent_telemetry(agent: AgentConfig) -> dict[str, Any]:
                 out["turn"] = rec.get("turn", 0)
                 out["budget"] = rec.get("budget", 0)
                 out["last_turn_at"] = rec.get("time")
+            raw_out = str(rec.get("raw_output") or "")
+            if snip := _prose_snippet(raw_out):
+                out["last_snippet"] = snip
             wake_num = rec.get("wake", rec.get("block", 0))
             for c in (rec.get("modulo_calls") or []) + (rec.get("afterlife_calls") or []) + (rec.get("tools") or []):
                 name = c.get("name")
-                args = c.get("arguments") or {}
+                args = c.get("arguments") or _raw_call_args(raw_out, name)
+                action = c.get("action") or args.get("action")
                 ok = bool(c.get("ok"))
                 msg = str(c.get("message") or "")
+                summary = msg[:240] if msg else _format_call_summary(name, args, action)
                 calls.append({
                     "wake": wake_num,
                     "name": name,
                     "arguments": args,
                     "ok": ok,
-                    "message": msg[:240],
+                    "message": summary,
                 })
                 if name == "star" and ok and args.get("action") == "star":
                     starred += 1
@@ -259,6 +310,7 @@ class WebHabitat:
                 "turn": tel["turn"],
                 "budget": tel["budget"],
                 "last_turn_at": tel["last_turn_at"],
+                "last_snippet": tel["last_snippet"],
                 "starred_count": tel["starred_count"],
                 "recent_bench": tel["recent_bench"],
                 "created_vectors": tel["created_vectors"],

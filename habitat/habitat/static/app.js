@@ -166,11 +166,12 @@ function renderFolios(agents) {
       a.wake_reason ? `wake: ${a.wake_reason}` : "",
       a.starred_count ? `★ ${a.starred_count} starred` : "",
     ].filter(Boolean);
-    const hasMarginalia = calls.length || wsBits || benchBits || wakeMeta.length;
+    const hasMarginalia = calls.length || wsBits || benchBits || wakeMeta.length || a.last_snippet;
     const marginaliaHtml = hasMarginalia
       ? `<details class="marginalia">
           <summary>Marginalia (${calls.length} recent calls${a.starred_count ? ` · ★${a.starred_count}` : ""})</summary>
           ${wakeMeta.length ? `<div class="call-item">${esc(wakeMeta.join(" · "))}</div>` : ""}
+          ${a.last_snippet ? `<div class="call-item"><strong>note:</strong> “${esc(a.last_snippet)}”</div>` : ""}
           ${wsBits}
           ${benchBits}
           ${calls

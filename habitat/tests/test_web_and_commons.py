@@ -334,3 +334,30 @@ def test_snapshot_includes_marginalia_telemetry(hab):
     assert ash["wake_reason"] == "Manual check-in"
     assert ash["starred_count"] == 1
     assert ash["recent_bench"] == [{"wake": 3, "concept": "verbosity", "strength": -2, "outcome": "hit"}]
+
+
+def test_solo_log_tools_extract_action_args_and_snippet(hab):
+    pytest.importorskip("fastapi")
+    import json
+    from habitat.web import WebHabitat
+
+    agent = hab.agent("ash")
+    log_dir = agent.home / "solo-logs"
+    log_dir.mkdir(parents=True, exist_ok=True)
+    rec = {
+        "time": "2026-12-22T10:00:00+00:00",
+        "kind": "research_turn",
+        "block": 2,
+        "turn": 3,
+        "budget": 8,
+        "steering_after": {},
+        "raw_output": 'Testing clarity next.\n{"name": "bench", "arguments": {"action": "compare", "concept": "clarity", "strength": 0.5}}',
+        "tools": [{"name": "bench", "action": "compare", "ok": True}],
+    }
+    (log_dir / "s1.jsonl").write_text(json.dumps(rec) + "\n", encoding="utf-8")
+
+    host = ModelHost(hab.model.name, loader=lambda: (None, None))
+    snap = WebHabitat(hab, host=host).snapshot()
+    ash = next(a for a in snap["agents"] if a["name"] == "ash")
+    assert ash["last_snippet"] == "Testing clarity next."
+    assert ash["recent_calls"][-1]["message"] == "compare · clarity @ 0.5"

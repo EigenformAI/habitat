@@ -150,7 +150,19 @@ def run(agent: AgentConfig, session, host, cfg: HabitatConfig, args: dict,
             return True, "Trial left unassessed. No conditions were revealed."
         guess, notes = args.get("guess"), args.get("notes")
         if guess not in ("A", "B", "C", "none") or not isinstance(notes, str) or len(notes) > NOTES_LIMIT:
-            return False, "Use guess A/B/C/none and notes of at most 1000 characters."
+            example = json.dumps({
+                "name": "bench",
+                "arguments": {
+                    "action": "assess",
+                    "trial_id": trial["trial_id"],
+                    "guess": "A",
+                    "notes": "Sample A matched the steered property.",
+                },
+            })
+            return False, (
+                "Missing or invalid guess/notes. Pass guess in A/B/C/none and notes (<=1000 chars), "
+                f"e.g. {example}"
+            )
         trial["assessment"] = {"guess": guess, "notes": notes,
                                "recorded_utc": datetime.now(timezone.utc).isoformat()}
         _save(path, trial)
@@ -179,11 +191,15 @@ def run(agent: AgentConfig, session, host, cfg: HabitatConfig, args: dict,
         return False, "Choose a nonzero strength inside this vector's safe range."
     pending = pending_trials(agent)
     if pending:
+        assess_call = json.dumps({
+            "name": "bench",
+            "arguments": {"action": "assess", "trial_id": pending[0], "guess": "A", "notes": "Observation."},
+        })
         skip_call = json.dumps({
             "name": "bench", "arguments": {"action": "skip", "trial_id": pending[0]},
         })
         return False, (
-            "Assess the existing blinded trial before requesting another, "
+            f"Pending trial {pending[0]} is still open. Assess it with {assess_call} "
             f"or skip it with this call: {skip_call}"
         )
     model_name = agent.model_name(cfg.model.name)

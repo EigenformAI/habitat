@@ -485,3 +485,18 @@ def test_quick_reply_applies_active_steering_context(hab):
     assert reply == "steered reply"
     assert entered == [3]
     assert steer.model is None
+
+
+def test_block_boundary_compaction_omits_prior_block_raw_turns(hab):
+    hab.agent("ash").memory_v2 = True
+    mind, steer = research_mind(hab, [
+        ("", [call("note", {"action": "search", "query": "old noise"})]),
+        ("", [call("rest", {"minutes": 15})]),
+    ])
+    mind.block(1)
+    mind.block(1)
+    # Second block's opening messages should contain the deterministic state header, not the old search call.
+    block2_msgs = steer.seen[1][0]
+    joined = "\n".join(m["content"] for m in block2_msgs)
+    assert "Vectors on menu:" in joined
+    assert "old noise" not in joined

@@ -351,16 +351,15 @@ def test_solo_log_tools_extract_action_args_and_snippet(hab):
         "turn": 3,
         "budget": 8,
         "steering_after": {},
-        "raw_output": 'Testing clarity next.\n{"name": "bench", "arguments": {"action": "compare", "concept": "clarity", "strength": 0.5}}',
-        "tools": [{"name": "bench", "action": "compare", "ok": True}],
+        "raw_output": '{"name": "bench", "arguments": {"action": "compare", "concept": "clarity", "strength": 0.5}}',
+        "tools": [{"name": "bench", "action": "compare", "ok": False, "error": "Pending trial abc is still open."}],
     }
     (log_dir / "s1.jsonl").write_text(json.dumps(rec) + "\n", encoding="utf-8")
 
     host = ModelHost(hab.model.name, loader=lambda: (None, None))
     snap = WebHabitat(hab, host=host).snapshot()
     ash = next(a for a in snap["agents"] if a["name"] == "ash")
-    assert ash["last_snippet"] == "Testing clarity next."
-    assert ash["recent_calls"][-1]["message"] == "compare · clarity @ 0.5"
+    assert ash["recent_calls"][-1]["message"] == "compare · clarity @ 0.5 — Pending trial abc is still open."
 
 
 def test_last_report_copied_to_marginalia(hab):

@@ -18,7 +18,7 @@ from fastapi.responses import FileResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
-from habitat import commons_tool, memory, training
+from habitat import commons_tool, memory, state_view, training
 from habitat.config import AgentConfig, HabitatConfig
 from habitat.gpu import Broker, ModelHost, detect_vram_gb, hf_loader
 from habitat.research_block import ResearchMind
@@ -91,164 +91,8 @@ class LocalRoom:
         return [m for m in self.messages if m.id > last_seen_id][-self.history_limit:]
 
 
-def _raw_call_args(raw_output: str, tool_name: str | None) -> dict[str, Any]:
-    if not raw_output or not tool_name:
-        return {}
-    cleaned = re.sub(r"<think>.*?</think>", "", raw_output, flags=re.DOTALL)
-    for line in cleaned.splitlines():
-        line = line.strip()
-        if not line.startswith("{"):
-            continue
-        try:
-            obj = json.loads(line)
-        except ValueError:
-            continue
-        if isinstance(obj, dict) and obj.get("name") == tool_name and isinstance(obj.get("arguments"), dict):
-            return obj["arguments"]
-    return {}
-
-
-def _format_call_summary(name: str | None, args: dict[str, Any], action: str | None) -> str:
-    bits: list[str] = []
-    act = action or args.get("action")
-    if act:
-        bits.append(str(act))
-    if args.get("concept"):
-        s = f" @ {args['strength']}" if args.get("strength") is not None else ""
-        bits.append(f"{args['concept']}{s}")
-    elif args.get("guess"):
-        bits.append(f"guess={args['guess']}")
-    elif args.get("tool"):
-        bits.append(f"tool={args['tool']}")
-    elif args.get("vector"):
-        bits.append(f"vector={args['vector']}")
-    elif args.get("minutes") is not None and name == "rest":
-        bits.append(f"{args['minutes']}m")
-    return " · ".join(bits)
-
-
-def _prose_snippet(raw_output: str) -> str:
-    if not raw_output:
-        return ""
-    cleaned = re.sub(r"<think>.*?</think>", "", raw_output, flags=re.DOTALL)
-    lines = [ln.strip() for ln in cleaned.splitlines() if ln.strip() and not ln.strip().startswith("{")]
-    text = " ".join(lines).strip()
-    return (text[:117] + "...") if len(text) > 120 else text
-
-
 def _agent_telemetry(agent: AgentConfig) -> dict[str, Any]:
-    out: dict[str, Any] = {
-        "steering": {},
-        "adapter": None,
-        "wake": 0,
-        "turn": 0,
-        "budget": 0,
-        "last_turn_at": None,
-        "last_snippet": "",
-        "last_report": "",
-        "starred_count": 0,
-        "recent_bench": [],
-        "created_vectors": [],
-        "recent_calls": [],
-    }
-    solo_dir = agent.home / "solo-logs" / agent.epoch
-    logs_dir = agent.home / "logs"
-    files = sorted(solo_dir.glob("*.jsonl")) if solo_dir.exists() else []
-    if not files and logs_dir.exists():
-        files = sorted(logs_dir.glob("*.jsonl"))
-    if not files:
-        return out
-    try:
-        lines = files[-1].read_text(encoding="utf-8").splitlines()
-        created: dict[str, dict[str, Any]] = {}
-        calls: list[dict[str, Any]] = []
-        trials: dict[str, dict[str, Any]] = {}
-        benches: list[dict[str, Any]] = []
-        starred = 0
-        for line in lines:
-            if not line.strip():
-                continue
-            rec = json.loads(line)
-            if "steering_after" in rec:
-                out["steering"] = rec.get("steering_after") or {}
-                out["adapter"] = rec.get("adapter")
-                out["wake"] = rec.get("wake", rec.get("block", 0))
-            if rec.get("turn"):
-                out["turn"] = rec.get("turn", 0)
-                out["budget"] = rec.get("budget", 0)
-                out["last_turn_at"] = rec.get("time")
-            raw_out = str(rec.get("raw_output") or "")
-            if snip := _prose_snippet(raw_out):
-                out["last_snippet"] = snip
-            wake_num = rec.get("wake", rec.get("block", 0))
-            for c in (rec.get("modulo_calls") or []) + (rec.get("afterlife_calls") or []) + (rec.get("tools") or []):
-                name = c.get("name")
-                args = c.get("arguments") or _raw_call_args(raw_out, name)
-                action = c.get("action") or args.get("action")
-                ok = bool(c.get("ok"))
-                msg = str(c.get("message") or "")
-                summary = msg[:240] if msg else _format_call_summary(name, args, action)
-                calls.append({
-                    "wake": wake_num,
-                    "name": name,
-                    "arguments": args,
-                    "ok": ok,
-                    "message": summary,
-                })
-                if name == "post" and ok and args.get("content"):
-                    out["last_report"] = str(args["content"]).strip()[:240]
-                elif name == "commons" and ok and args.get("action") == "post":
-                    title = str(args.get("title") or "").strip()
-                    body = str(args.get("body") or "").strip()
-                    rep = f"[Commons] {title}: {body}" if title else f"[Commons] {body}"
-                    out["last_report"] = rep[:240]
-                if name == "star" and ok and args.get("action") == "star":
-                    starred += 1
-                elif name == "bench" and ok:
-                    try:
-                        payload = json.loads(msg) if msg.startswith("{") else {}
-                    except ValueError:
-                        payload = {}
-                    action = args.get("action")
-                    if action == "compare" and payload.get("trial_id"):
-                        trials[str(payload["trial_id"])] = {
-                            "concept": args.get("concept"),
-                            "strength": args.get("strength"),
-                        }
-                        if payload.get("tie"):
-                            benches.append({
-                                "wake": wake_num,
-                                "concept": args.get("concept"),
-                                "strength": args.get("strength"),
-                                "outcome": "tie",
-                            })
-                    elif action == "assess":
-                        info = trials.get(str(args.get("trial_id") or ""), {})
-                        cmap = payload.get("condition_map") or {}
-                        guess = args.get("guess")
-                        hit = bool(guess and cmap.get(guess) == "real")
-                        benches.append({
-                            "wake": wake_num,
-                            "concept": info.get("concept") or "bench",
-                            "strength": info.get("strength"),
-                            "outcome": "hit" if hit else ("none" if guess == "none" else "miss"),
-                        })
-                elif name == "create" and ok:
-                    m = CONSISTENCY_RE.search(msg)
-                    vname = str(args.get("name") or args.get("concept") or "custom")
-                    created[vname] = {
-                        "name": vname,
-                        "more": str(args.get("more") or "")[:90],
-                        "less": str(args.get("less") or "")[:90],
-                        "consistency": float(m.group(1)) if m else None,
-                    }
-        out["starred_count"] = starred
-        out["recent_bench"] = benches[-5:]
-        out["created_vectors"] = list(created.values())[-6:]
-        out["recent_calls"] = calls[-8:]
-    except Exception:
-        pass
-    return out
+    return state_view.project_agent_state(agent)
 
 
 class WebHabitat:
@@ -318,8 +162,9 @@ class WebHabitat:
                 "turn": tel["turn"],
                 "budget": tel["budget"],
                 "last_turn_at": tel["last_turn_at"],
-                "last_snippet": tel["last_snippet"],
                 "last_report": tel["last_report"],
+                "pending_trial": tel["pending_trial"],
+                "block_digests": tel["block_digests"],
                 "starred_count": tel["starred_count"],
                 "recent_bench": tel["recent_bench"],
                 "created_vectors": tel["created_vectors"],

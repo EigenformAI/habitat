@@ -16,7 +16,7 @@ from modulo.agent import MAX_STRENGTH, MODULO_TOOL_SCHEMAS
 
 from habitat import (
     artifacts, commons_tool, discord_tool, lab, post_tool, research, solo_bench, solo_library, solo_research, solo_rest,
-    workspace,
+    state_view, workspace,
 )
 from habitat.config import MAILBOX_DEFAULT_TURNS
 from habitat.mind import now_utc
@@ -538,12 +538,9 @@ class ResearchMind(SoloMind):
 
     def _block_index(self) -> str:
         notes = lab.recap(self.hab.lab, self.agent.name, limit=3, read_only=True)
-        try:
-            trials = solo_bench.pending_trials(self.agent)
-        except (OSError, ValueError, KeyError):
-            log.warning("%s: pending bench index unavailable", self.agent.name, exc_info=True)
-            trials = []
-        pending = f"Pending bench trial: {trials[0]}. Use bench to read, assess, or skip it." if trials else ""
+        state_hdr = state_view.format_agent_state_header(
+            state_view.project_agent_state(self.agent, steer=getattr(self.session, "steer", None))
+        )
         if self.agent.memory_v2:
             ws_dir = self.agent.home / "workspaces"
             ws_count = sum(1 for p in ws_dir.rglob("*") if p.is_file()) if ws_dir.exists() else 0
@@ -557,19 +554,21 @@ class ResearchMind(SoloMind):
                 f"Recent trace_ids (for star): {tr_summary}"
             )
             ws = "Private Working State:\n" + memory.format_working_state(self.agent.home)
+            if self.hab.model.lite:
+                return "\n".join(item for item in (inv, state_hdr, ws) if item)
             nb = "Private Notebook Index:\n" + memory.format_notebook_index(self.agent.home)
             digest, unseen = feed.pending_digest(self.hab.root, self.agent.name, self.session.lab_delivered)
             if unseen:
                 self.session.lab_delivered.update(unseen)
-            return "\n".join(item for item in (inv, ws, nb, digest, pending) if item)
-        return "\n".join(item for item in (notes, pending) if item)
+            return "\n".join(item for item in (inv, state_hdr, ws, nb, digest) if item)
+        return "\n".join(item for item in (notes, state_hdr) if item)
 
-    def _history(self) -> list[dict]:
+    def _history(self, since: int = 0) -> list[dict]:
         # Keep the last 6 messages verbatim; prune noisy failed calls, recall
         # pagination, and bare private ticks from older turns to prevent TMI.
         raw = [
             {"role": item["role"], "content": item["content"]}
-            for item in self.session.messages[-96:]
+            for item in self.session.messages[since:][-96:]
             if not item["content"].startswith(("[status]", "[Your provisional working notes"))
         ]
         if len(raw) <= 6:
@@ -710,6 +709,7 @@ class ResearchMind(SoloMind):
         last_rejections: dict[tuple[str, str], str] = {}
         sticky_paused: set[str] = set()
         paused: set[str] = set()
+        block_start = len(s.messages) if self.agent.memory_v2 else 0
         for step in range(turns):
             if stopping():
                 break
@@ -729,7 +729,7 @@ class ResearchMind(SoloMind):
                     "In plain text, name the question you were trying to answer and choose a different "
                     "way to make progress. You may think privately, use another tool, or rest."
                 )
-            history = self._history()
+            history = self._history(since=block_start)
             mentions, acknowledge = self.discord_mentions() if self.discord_mentions else ("", None)
             if mentions or step == 0 or not history or history[-1]["role"] == "assistant":
                 default_tick = f"[block {s.wakes} | turn {step + 1}/{turns} | private]" if self.agent.memory_v2 else "Continue your research."
@@ -784,7 +784,12 @@ class ResearchMind(SoloMind):
                 except Exception:
                     log.exception("Research tool %s failed", call.name)
                     ok, message = False, "Tool failed. See the operator log."
-                outcomes.append({"name": call.name, "action": args.get("action"), "ok": ok})
+                outcomes.append({
+                    "name": call.name,
+                    "action": args.get("action"),
+                    "ok": ok,
+                    **({"error": message[:160]} if not ok and message else {}),
+                })
                 s.messages.append({"role": "tool", "content": json.dumps({
                     "name": call.name, "ok": ok, "message": message,
                 }, ensure_ascii=False)})

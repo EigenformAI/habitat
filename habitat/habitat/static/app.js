@@ -166,15 +166,24 @@ function renderFolios(agents) {
       a.wake_reason ? `wake: ${a.wake_reason}` : "",
       a.starred_count ? `★ ${a.starred_count} starred` : "",
     ].filter(Boolean);
-    const hasMarginalia = calls.length || wsBits || benchBits || wakeMeta.length || a.last_snippet || a.last_report;
+    const pt = a.pending_trial && typeof a.pending_trial === "object" ? a.pending_trial : null;
+    const pendingHtml = pt && pt.trial_id
+      ? `<div class="call-item"><strong>pending bench:</strong> ${esc(pt.concept || "trial")}${pt.strength != null ? ` @ ${esc(pt.strength)}` : ""} (${esc(String(pt.trial_id).slice(0, 8))}…)</div>`
+      : "";
+    const digests = Array.isArray(a.block_digests) ? a.block_digests : [];
+    const digestHtml = digests.length
+      ? digests.slice().reverse().map((d) => `<div class="call-item">${esc(d)}</div>`).join("")
+      : "";
+    const hasMarginalia = calls.length || wsBits || benchBits || wakeMeta.length || a.last_report || pendingHtml || digestHtml;
     const marginaliaHtml = hasMarginalia
       ? `<details class="marginalia">
           <summary>Marginalia (${calls.length} recent calls${a.starred_count ? ` · ★${a.starred_count}` : ""})</summary>
           ${wakeMeta.length ? `<div class="call-item">${esc(wakeMeta.join(" · "))}</div>` : ""}
+          ${pendingHtml}
           ${a.last_report ? `<div class="call-item"><strong>report:</strong> ${esc(a.last_report)}</div>` : ""}
-          ${a.last_snippet ? `<div class="call-item"><strong>note:</strong> “${esc(a.last_snippet)}”</div>` : ""}
-          ${wsBits}
           ${benchBits}
+          ${wsBits}
+          ${digestHtml}
           ${calls
             .slice()
             .reverse()

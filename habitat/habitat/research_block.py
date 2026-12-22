@@ -127,12 +127,15 @@ MODE_TOOLS: dict[str, set[str]] = {
     "build": {"literature", "workspace", "artifact", "library", "research", "note", "star", "rest", "help", "recall"},
     "consolidate": {"star", "self_instructions", "commons", "blog", "post", "discord", "feed", "note", "rest", "help", "recall"},
 }
-LITE_MODES = ("experiment", "report")
+LITE_MODES = ("experiment", "report", "consolidate")
 LITE_MODE_TOOLS: dict[str, set[str]] = {
     "experiment": {"create", "steer", "drop", "bench", "note", "rest", "help"},
     "report": {"post", "commons", "note", "rest", "help"},
+    "consolidate": {"star", "self_instructions", "note", "rest", "help"},
 }
-LITE_TOOLS: set[str] = LITE_MODE_TOOLS["experiment"] | LITE_MODE_TOOLS["report"]
+LITE_TOOLS: set[str] = (
+    LITE_MODE_TOOLS["experiment"] | LITE_MODE_TOOLS["report"] | LITE_MODE_TOOLS["consolidate"]
+)
 LITE_MODE_PROMPTS: dict[str, str] = {
     "experiment": (
         "No user is waiting and no task is assigned. Your goal is to explore activation steering.\n"
@@ -146,6 +149,11 @@ LITE_MODE_PROMPTS: dict[str, str] = {
         "Choose `post(content=...)` to add a summary to the local room chat (also copied to Marginalia), "
         "or `commons(action=\"post\", title=..., body=..., tags=...)` to publish to Modulo Commons—or `rest` if nothing is ready yet.\n"
         "Tools in this report block: `post`, `commons`, `note`, `rest`, and `help`."
+    ),
+    "consolidate": (
+        "Consolidate stage: bookmark useful turns with `star(action=\"star\", trace_id=\"last\", skill_tag=..., reason=...)` "
+        "or refine your long-term habits with `self_instructions(action=\"replace\", text=...)`.\n"
+        "Tools in this consolidate block: `star`, `self_instructions`, `note`, `rest`, and `help`."
     ),
 }
 
@@ -683,7 +691,7 @@ class ResearchMind(SoloMind):
         if self.hab.model.lite:
             mode = self._choose_block_mode()
             allowed = set(LITE_MODE_TOOLS[mode])
-            if mode == "report":
+            if mode in ("report", "consolidate"):
                 turns = min(turns, 4)
         else:
             mode = self._choose_block_mode() if self.agent.memory_v2 else None

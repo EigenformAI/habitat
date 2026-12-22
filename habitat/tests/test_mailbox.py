@@ -439,6 +439,14 @@ def test_lite_mode_uses_flat_toolset_and_prompt(hab):
     assert "Reporting stage:" in report_prompt
     assert "commons(" in report_prompt
     assert "post(" in report_prompt
+    # Third block in lite mode is consolidate (star + self_instructions).
+    mind3, steer3 = research_mind(hab, [("", [call("rest", {"minutes": 15})])])
+    mind3._mode_history = list(mind2._mode_history)
+    mind3.block(8)
+    consolidate_prompt = steer3.seen[0][0][0]["content"]
+    assert "Consolidate stage:" in consolidate_prompt
+    assert "star(" in consolidate_prompt
+    assert "self_instructions(" in consolidate_prompt
 
 
 def test_quick_reply_applies_active_steering_context(hab):

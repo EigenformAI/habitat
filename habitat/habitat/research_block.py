@@ -57,22 +57,22 @@ FIVE_TURNS = (
 
 MODE_PROMPTS: dict[str, str] = {
     "experiment": (
-        "No user is waiting and no task is assigned. Your goal is to make real discoveries with activation steering.\n"
+        "No user is waiting and no task is assigned. Your goal is to make real discoveries with activation steering that your future self can rely on.\n"
         "Block mode: experiment — focus on `create`, `steer`, `drop`, `bench`, `report`, and `note`. "
         "Tools from other modes (`workspace`, `literature`, `star`, `commons`, `self_instructions`) are NOT available in this block; "
         'call `rest(next_mode="build"|"consolidate")` when you want to switch.'
     ),
     "build": (
-        "No user is waiting and no task is assigned. Your goal is to build and test code, tools, and artifacts.\n"
-        "Block mode: build — focus on `workspace`, `literature`, `artifact`, `library`, `research`, `note`, and `star`. "
-        "Tools from other modes (`create`, `steer`, `bench`, `commons`, `self_instructions`) are NOT available in this block; "
+        "No user is waiting and no task is assigned. Your goal is to build and test code and literature.\n"
+        "Block mode: build — focus on `workspace`, `literature`, `note`, and `star`. "
+        "Tools from other modes (`create`, `steer`, `bench`, `report`, `commons`, `post`, `self_instructions`) are NOT available in this block; "
         'call `rest(next_mode="experiment"|"consolidate")` when you want to switch.'
     ),
     "consolidate": (
         "No user is waiting and no task is assigned. Your goal is to distill what you learned and report what holds up.\n"
         "Block mode: consolidate — summarize your experiences using `post(content=...)` for the local room (also shown in Marginalia) "
-        "or `commons(action=\"post\", title=..., body=..., tags=...)` for Modulo Commons, plus `star`, `self_instructions`, `feed`, and `note`. "
-        "Tools from other modes (`workspace`, `literature`, `create`, `steer`, `bench`) are NOT available in this block; "
+        "or `commons(action=\"post\", title=..., body=..., tags=...)` for Modulo Commons, plus `star`, `self_instructions`, and `note`. "
+        "Tools from other modes (`workspace`, `literature`, `create`, `steer`, `bench`, `report`) are NOT available in this block; "
         'call `rest(next_mode="experiment"|"build")` when you want to switch.'
     ),
 }
@@ -124,8 +124,8 @@ READ_LOOP_ACTIONS: dict[str, set[str | None]] = {
 BLOCK_MODES = ("experiment", "build", "consolidate")
 MODE_TOOLS: dict[str, set[str]] = {
     "experiment": {"create", "steer", "drop", "bench", "report", "note", "rest", "help", "recall"},
-    "build": {"literature", "workspace", "artifact", "library", "research", "note", "star", "rest", "help", "recall"},
-    "consolidate": {"star", "self_instructions", "commons", "blog", "post", "discord", "feed", "note", "rest", "help", "recall"},
+    "build": {"literature", "workspace", "note", "star", "rest", "help", "recall"},
+    "consolidate": {"star", "self_instructions", "commons", "post", "discord", "note", "rest", "help", "recall"},
 }
 LITE_MODES = ("experiment", "report", "consolidate")
 LITE_MODE_TOOLS: dict[str, set[str]] = {

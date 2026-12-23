@@ -512,8 +512,13 @@ class ResearchMind(SoloMind):
         if name == "post":
             if self.post_discord is None:
                 return False, "Post is unavailable."
+            if self._active_mode in ("report", "consolidate") and limits.get("posts", 0) >= 1:
+                return False, "Only one room post is allowed per block; call rest() or commons()."
             content, target = post_tool.validate(args), post_tool.reply_target(args)
-            return self.post_discord(content, target) if target is not None else self.post_discord(content)
+            ok, msg = self.post_discord(content, target) if target is not None else self.post_discord(content)
+            if ok and self._active_mode in ("report", "consolidate"):
+                limits["posts"] = limits.get("posts", 0) + 1
+            return ok, msg
         if name == commons_tool.TOOL_NAME and self.hab.commons.enabled:
             return commons_tool.run(self.hab, self.agent, args)
         if name == commons_tool.BLOG_TOOL_NAME and self.hab.commons.enabled:
@@ -683,7 +688,7 @@ class ResearchMind(SoloMind):
         restored = (s.messages[-1]["content"].removeprefix("[status] ")
                     if s.messages and s.messages[-1]["content"].startswith("[status] ") else "")
         s.wakes += 1
-        limits = {"comparisons": 0, "searches": 0}
+        limits = {"comparisons": 0, "searches": 0, "posts": 0}
         cfg = self.hab.model
         budget = min(cfg.context_tokens, cfg.mailbox_context_tokens) - cfg.max_new_tokens
         index = self._block_index()

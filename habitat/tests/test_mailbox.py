@@ -500,3 +500,20 @@ def test_block_boundary_compaction_omits_prior_block_raw_turns(hab):
     joined = "\n".join(m["content"] for m in block2_msgs)
     assert "Vectors on menu:" in joined
     assert "old noise" not in joined
+
+
+def test_report_block_caps_room_posts_to_one(hab):
+    hab.model.lite = True
+    hab.agent("ash").memory_v2 = True
+    posted = []
+    mind, steer = research_mind(hab, [
+        ("", [call("post", {"content": "First summary."})]),
+        ("", [call("post", {"content": "Second summary."})]),
+    ])
+    mind._mode_history = ["experiment"]
+    mind.post_discord = lambda content, _target=None: (posted.append(content) or True, "ok")
+    mind.block(2)
+    assert posted == ["First summary."]
+    tool_reply = json.loads(mind.session.messages[-1]["content"])
+    assert tool_reply["ok"] is False
+    assert "Only one room post is allowed per block" in tool_reply["message"]

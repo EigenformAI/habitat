@@ -749,10 +749,15 @@ class ResearchMind(SoloMind):
             if step == 0 and index:
                 history[-1] = {"role": "user", "content": history[-1]["content"] + "\n" + index}
             start = len(s.messages)
+            tools_list = list(SCHEMAS)
+            if self.hab.commons.enabled:
+                tools_list.append(commons_tool.SCHEMA)
+            if self.agent.memory_v2:
+                tools_list.extend([memory.SCHEMA, feed.SCHEMA, curation.SCHEMA])
             result = self._step(
                 [{"role": "system", "content": self._prompt("\n".join(notices), paused, commons_available=True, mode=mode, allowed_tools=allowed)},
                  *history],
-                tools=(SCHEMAS + [memory.SCHEMA, feed.SCHEMA, curation.SCHEMA] if self.agent.memory_v2 else SCHEMAS), prompt_budget=budget, blocked_tools=(paused | mode_blocked),
+                tools=tools_list, prompt_budget=budget, blocked_tools=(paused | mode_blocked),
                 steering_prompt=steering_prompt, render_tool_schemas=False,
             )
             outcomes = []

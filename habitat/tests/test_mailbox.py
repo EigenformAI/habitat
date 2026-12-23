@@ -517,3 +517,21 @@ def test_report_block_caps_room_posts_to_one(hab):
     tool_reply = json.loads(mind.session.messages[-1]["content"])
     assert tool_reply["ok"] is False
     assert "Only one room post is allowed per block" in tool_reply["message"]
+
+
+def test_commons_schema_is_wired_in_report_mode(hab, monkeypatch):
+    from habitat import commons_tool
+
+    hab.model.lite = True
+    hab.commons.enabled = True
+    hab.agent("ash").memory_v2 = True
+    called = []
+    monkeypatch.setattr(commons_tool, "run", lambda _h, _a, args: (called.append(args) or True, "posted"))
+
+    mind, _ = research_mind(hab, [
+        ("", [call("commons", {"action": "post", "title": "Note", "body": "Body", "tags": ["steering"]})]),
+    ])
+    mind._mode_history = ["experiment"]  # next mode is report
+    mind.block(1)
+    assert called == [{"action": "post", "title": "Note", "body": "Body", "tags": ["steering"]}]
+    assert json.loads(mind.session.messages[-1]["content"])["ok"] is True

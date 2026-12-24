@@ -7,7 +7,7 @@ from habitat import solo_bench
 class Registry:
     def get(self, name):
         if name == "curiosity":
-            return SimpleNamespace(name=name, layer=12, safe_strength_min=-8, safe_strength_max=8)
+            return SimpleNamespace(name=name, layer=12, safe_strength_min=-0.8, safe_strength_max=0.8)
         return None
 
     def vector_sha256(self, entry):
@@ -30,7 +30,7 @@ def trial_setup(hab):
 
 def test_bench_is_blind_private_and_assessed_before_reveal(hab):
     agent, session, calls, generate = trial_setup(hab)
-    args = {"action": "compare", "question": "What changed?", "concept": "curiosity", "strength": 5}
+    args = {"action": "compare", "question": "What changed?", "concept": "curiosity", "strength": 0.5}
     ok, result = solo_bench.run(agent, session, None, hab, args, generate=generate)
     assert ok and len(calls) == 1
     blinded = json.loads(result)
@@ -67,7 +67,7 @@ def test_bench_is_blind_private_and_assessed_before_reveal(hab):
 
 def test_identical_outputs_are_recorded_as_a_tie(hab):
     agent, session, _, _ = trial_setup(hab)
-    args = {"action": "compare", "question": "What changed?", "concept": "curiosity", "strength": 5}
+    args = {"action": "compare", "question": "What changed?", "concept": "curiosity", "strength": 0.5}
     ok, result = solo_bench.run(
         agent, session, None, hab, args,
         generate=lambda *unused: dict.fromkeys(solo_bench.CONDITIONS, "Same."),
@@ -82,8 +82,8 @@ def test_identical_outputs_are_recorded_as_a_tie(hab):
 
 def test_bench_rejects_invalid_vectors_strengths_questions_and_ids(hab):
     agent, session, calls, generate = trial_setup(hab)
-    valid = {"action": "compare", "question": "What changed?", "concept": "curiosity", "strength": 5}
-    for override in ({"concept": "not_on_menu"}, {"strength": 9}, {"strength": 0},
+    valid = {"action": "compare", "question": "What changed?", "concept": "curiosity", "strength": 0.5}
+    for override in ({"concept": "not_on_menu"}, {"strength": 0.9}, {"strength": 0},
                      {"strength": True}, {"strength": float("nan")}, {"question": " "},
                      {"question": "q" * 401}):
         assert not solo_bench.run(agent, session, None, hab, {**valid, **override},
@@ -97,7 +97,7 @@ def test_bench_may_be_skipped_without_revealing_conditions(hab):
     agent, session, _, generate = trial_setup(hab)
     ok, result = solo_bench.run(agent, session, None, hab,
                                 {"action": "compare", "question": "What?", "concept": "curiosity",
-                                 "strength": 4}, generate=generate)
+                                 "strength": 0.4}, generate=generate)
     assert ok
     trial_id = json.loads(result)["trial_id"]
     ok, message = solo_bench.run(agent, session, None, hab,
@@ -108,20 +108,20 @@ def test_bench_may_be_skipped_without_revealing_conditions(hab):
     assert ok and "condition_map" not in message
     assert solo_bench.run(agent, session, None, hab,
                           {"action": "compare", "question": "What?", "concept": "curiosity",
-                           "strength": 4}, generate=generate)[0]
+                           "strength": 0.4}, generate=generate)[0]
 
 
 def test_bench_accepts_a_numeric_string_strength_like_steer(hab):
     agent, session, calls, generate = trial_setup(hab)
     ok, _ = solo_bench.run(agent, session, None, hab, {"action": "compare", "question": "What changed?",
-                                                       "concept": "curiosity", "strength": "4"},
+                                                       "concept": "curiosity", "strength": "0.4"},
                            generate=generate)
     assert ok and calls
 
 
 def test_refused_comparison_names_the_pending_trial(hab):
     agent, session, _, generate = trial_setup(hab)
-    args = {"action": "compare", "question": "What?", "concept": "curiosity", "strength": 4}
+    args = {"action": "compare", "question": "What?", "concept": "curiosity", "strength": 0.4}
     ok, result = solo_bench.run(agent, session, None, hab, args, generate=generate)
     trial_id = json.loads(result)["trial_id"]
     ok, message = solo_bench.run(agent, session, None, hab, args, generate=generate)

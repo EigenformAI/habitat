@@ -35,7 +35,7 @@ MAX_TEXT_CHARS = 2000
 DEFAULT_INDEX_PATH = Path(os.environ.get(
     "MODULO_INDEX_PATH", Path(__file__).resolve().parent.parent / "community" / "vectors.yaml"))
 # Strength range for opted-in community vectors that no maintainer has calibrated
-COMMUNITY_DEFAULT_RANGE = 8.0
+COMMUNITY_DEFAULT_RANGE = 0.53
 UNVERIFIED_PREFIX = "[Unverified community vector] "
 
 _ID_RE = re.compile(r"^[a-z0-9][a-z0-9._-]{1,63}$")

@@ -339,7 +339,7 @@ def extract_vector(model, tokenizer, prompt_a, prompt_b, layer, questions=None, 
 
 def save_and_register(registry: VectorRegistry, name: str, axis: torch.Tensor, layer: int,
                       description: str, sign_convention: str, source: str,
-                      safe_strength_min: float = -10.0, safe_strength_max: float = 10.0) -> VectorEntry:
+                      safe_strength_min: float = -0.67, safe_strength_max: float = 0.67) -> VectorEntry:
     """Save a [hidden_dim] vector into the registry's directory and add/replace its entry."""
     vec_file = f"{name}_layer{layer}.npz"
     registry.vectors_dir.mkdir(parents=True, exist_ok=True)

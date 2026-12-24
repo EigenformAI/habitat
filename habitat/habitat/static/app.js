@@ -121,7 +121,7 @@ function renderFolios(agents) {
     const steerHtml = steerEntries.length
       ? steerEntries
           .map(([k, v]) => {
-            const pct = Math.min(100, Math.round((Math.abs(Number(v)) / 15) * 100));
+            const pct = Math.min(100, Math.round(Math.abs(Number(v)) * 100));
             return `
               <div class="dial-row">
                 <div>

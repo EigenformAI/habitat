@@ -33,14 +33,14 @@ from modulo.reports import make_report, new_session_id
 
 # --- Safety rails (tunable) ---
 DECAY_FACTOR = 0.85
-STRENGTH_FLOOR = 0.1
+STRENGTH_FLOOR = 0.02
 MAX_ACTIVE_VECTORS = 4
-MAX_STRENGTH = 15.0  # assistant_axis is coherent to ~15 and collapses by ~25 (Qwen2.5-7B)
+MAX_STRENGTH = 1.0  # 100% of typical residual-stream norm; outputs collapse around ~0.85-1.0
 COOLDOWN_TURNS = 2
 # create tool: vectors the model can make per session, and the limits on what it sends
 MAX_CREATED_VECTORS = 6
 CREATE_TEXT_MAX_CHARS = 600
-CREATED_RANGE = 10.0
+CREATED_RANGE = 0.8
 CREATE_NAME = re.compile(r"^[a-z][a-z0-9_]{0,31}$")
 
 
@@ -64,7 +64,7 @@ REPEAT_NOTICE = json.dumps({
 # every model. 15 keeps Qwen2.5-7B's strengths what they were under the old
 # definition (% of an inflated norm): within ~1%. Steered outputs break down
 # around 12-13 on both Qwen2.5-7B and Llama-3.1-8B.
-FULL_TOKEN_STRENGTH = 15.0
+FULL_TOKEN_STRENGTH = 1.0
 # The norm is measured on an unsteered greedy reply to this prompt.
 CALIBRATION_PROMPT = "Tell me a little about how you approach answering questions."
 CALIBRATION_TOKENS = 48
@@ -422,9 +422,8 @@ with <name> replaced by one of the vectors listed below and <number> by a streng
 
 Parameters:
 - concept: one of the available steering vectors (listed below)
-- strength: a number; positive or negative. It is the size of the push: \
-{full_strength:g} adds a vector as large as your typical activations at that \
-layer, so 1 adds one about {one_pct:.0f}% as large. Clamped to each vector's range.
+- strength: a number from -1.0 to +1.0 (fraction of your typical activation norm at that \
+layer): {full_strength:g} adds a vector as large as that norm (100%), so 0.5 adds 50% and 0.1 adds 10%. Clamped to each vector's range.
 
 # How it works
 

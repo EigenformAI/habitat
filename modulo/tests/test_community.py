@@ -197,7 +197,7 @@ def test_verified_by_default_community_opt_in(tmp_path, remote):
     reg = load(tmp_path, index)
     assert reg.list_names() == ["joy"]
     joy = reg.get("joy")
-    assert (joy.safe_strength_min, joy.safe_strength_max) == (-12.0, 6.0)
+    assert (joy.safe_strength_min, joy.safe_strength_max) == (-0.8, 0.4)
     assert joy.source == "index:joy (verified)" and not joy.description.startswith("[")
     assert (reg.vectors_dir / "joy.pt").exists()
 

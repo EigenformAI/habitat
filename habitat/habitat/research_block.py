@@ -93,11 +93,11 @@ WORKSHOP_PROMPT = (
 
 # The common call doubles as a compact signature and a validation example.
 TOOL_EXAMPLES = {
-    "steer": {"concept": "curiosity", "strength": 4},
+    "steer": {"concept": "curiosity", "strength": 0.4},
     "drop": {"concept": "curiosity"},
     "create": {"concept": "precision", "more": "You give exact details.", "less": "You generalize."},
     "report": {"concept": "curiosity", "worked": False, "notes": "Describe what changed."},
-    "bench": {"action": "compare", "concept": "curiosity", "strength": 4, "question": "Invite a colleague."},
+    "bench": {"action": "compare", "concept": "curiosity", "strength": 0.4, "question": "Invite a colleague."},
     "library": {"action": "list"},
     "literature": {"action": "search", "query": "activation steering evaluation"},
     "rest": {"minutes": 15},
@@ -140,7 +140,8 @@ LITE_MODE_PROMPTS: dict[str, str] = {
     "experiment": (
         "No user is waiting and no task is assigned. Your goal is to explore activation steering.\n"
         "A steering vector shifts your own style or reasoning by contrasting two short descriptions (`more` vs `less`, "
-        "e.g. concise vs wordy). Make one with `create`, dial it up or down on yourself with `steer(concept, strength)`, "
+        "e.g. concise vs wordy). Make one with `create`, dial it up or down on yourself with `steer(concept, strength)` "
+        "(where `strength` in `-1.0..+1.0` is the fraction of the layer's residual norm, e.g. `0.4` = +40%), "
         "and compare steered vs unsteered answers with `bench`.\n"
         "Tools in this experiment block: `create`, `steer`, `drop`, `bench`, `note`, `rest`, and `help`."
     ),

@@ -37,7 +37,7 @@ SCHEMA = {
                 "action": {"type": "string", "enum": ["compare", "read", "assess", "skip"]},
                 "question": {"type": "string", "description": "one question, up to 400 characters"},
                 "concept": {"type": "string", "description": "one vector on your menu"},
-                "strength": {"type": "number", "description": "signed strength in the vector's safe range"},
+                "strength": {"type": "number", "description": "signed fraction in [-1.0, +1.0] of the layer's residual norm (within the vector's safe range)"},
                 "trial_id": {"type": "string", "description": "trial to read or assess"},
                 "guess": {"type": "string", "enum": ["A", "B", "C", "none"],
                           "description": "which sample seems to be the named vector, if any"},
@@ -186,9 +186,10 @@ def run(agent: AgentConfig, session, host, cfg: HabitatConfig, args: dict,
         except ValueError:
             pass
     if (type(strength) not in (float, int) or not math.isfinite(strength)
-            or not max(entry.safe_strength_min, -15) <= strength <= min(entry.safe_strength_max, 15)
+            or not max(entry.safe_strength_min, -1.0) <= strength <= min(entry.safe_strength_max, 1.0)
             or strength == 0):
-        return False, "Choose a nonzero strength inside this vector's safe range."
+        lo, hi = max(entry.safe_strength_min, -1.0), min(entry.safe_strength_max, 1.0)
+        return False, f"Choose a nonzero strength in [{lo:g}, {hi:g}] (fraction of the layer's residual norm)."
     pending = pending_trials(agent)
     if pending:
         assess_call = json.dumps({

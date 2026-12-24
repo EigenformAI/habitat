@@ -65,11 +65,17 @@ def _pending_trial_info(agent: AgentConfig) -> dict[str, Any] | None:
         return {"trial_id": tid}
     try:
         data = json.loads(path.read_text(encoding="utf-8"))
+        samples = data.get("samples")
+        blinded_samples = (
+            {k: str(samples[k])[:240] for k in ("A", "B", "C") if k in samples}
+            if isinstance(samples, dict) else {}
+        )
         return {
             "trial_id": tid,
             "concept": data.get("vector"),
             "strength": data.get("strength"),
             "question": str(data.get("question") or "")[:120],
+            "samples": blinded_samples,
         }
     except (OSError, ValueError):
         return {"trial_id": tid}
@@ -268,6 +274,12 @@ def format_agent_state_header(state: dict[str, Any]) -> str:
             f'bench(action="assess", trial_id="{tid}", guess="A"|"B"|"C"|"none", notes="...") '
             f'or skip it with bench(action="skip", trial_id="{tid}").'
         )
+        if pt.get("question"):
+            lines.append(f"  Question: {pt['question']}")
+        samples = pt.get("samples") or {}
+        for label in ("A", "B", "C"):
+            if label in samples:
+                lines.append(f"  Sample {label}: {samples[label]}")
 
     digests = state.get("block_digests") or []
     if digests:

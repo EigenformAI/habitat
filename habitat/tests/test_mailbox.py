@@ -535,3 +535,28 @@ def test_commons_schema_is_wired_in_report_mode(hab, monkeypatch):
     mind.block(1)
     assert called == [{"action": "post", "title": "Note", "body": "Body", "tags": ["steering"]}]
     assert json.loads(mind.session.messages[-1]["content"])["ok"] is True
+
+
+def test_pending_trial_inlines_blinded_samples_without_condition_map(hab):
+    from habitat import solo_bench, state_view
+
+    agent = hab.agent("ash")
+    agent.epoch = "inline-bench"
+    tid = "a" * 32
+    path = solo_bench._root(agent) / f"{tid}.json"
+    path.write_text(json.dumps({
+        "trial_id": tid,
+        "vector": "clarity",
+        "strength": 0.4,
+        "question": "Explain gravity.",
+        "samples": {"A": "Plain.", "B": "Clear.", "C": "Random."},
+        "condition_map": {"A": "baseline", "B": "real", "C": "random"},
+        "assessment": None,
+    }), encoding="utf-8")
+
+    hdr = state_view.format_agent_state_header(state_view.project_agent_state(agent))
+    assert "Sample A: Plain." in hdr
+    assert "Sample B: Clear." in hdr
+    assert "Sample C: Random." in hdr
+    assert "condition_map" not in hdr
+    assert "baseline" not in hdr

@@ -621,9 +621,10 @@ class ResearchMind(SoloMind):
             if ws := memory.format_working_state(agent.home).strip():
                 parts.append("Current working state:\n" + ws[:600])
         parts.append(
-            "Reply directly to the user in character in 1 to 3 concise sentences. "
-            "Do not output JSON or tool calls. If they asked you to run or change an experiment, "
-            "let them know you've queued their request for your next research block."
+            "You are chatting casually in the room—be relaxed, playful, and open; don't deflect personal or "
+            "off-topic questions back to work. Reply in character in 1 to 3 sentences (no JSON or tool calls). "
+            "If the user explicitly asked you to run or change an experiment, let them know you've queued it "
+            "for your next research block."
         )
         user_msg = f"{author}: {content}"
         if recent_room:

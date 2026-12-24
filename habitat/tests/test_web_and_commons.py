@@ -288,10 +288,10 @@ def test_quick_reply_posts_and_marks_room_mentions(hab, monkeypatch):
     assert seen == [("operator", "@ash please test verbosity", "")]
     assert web.room.messages[-1].author == "ash"
     assert web.room.messages[-1].content == "On it next block!"
-    # When ash's research loop checks its inbox, the already-acknowledged message is annotated.
+    # When ash's research loop checks its inbox, the paired break-room reply is included.
     web._set_last_seen(agent, msg.id - 1)
     mentions, _ = web._room_mentions(agent)
-    assert "[already briefly acknowledged" in mentions
+    assert 'you replied in break room: "On it next block!"' in mentions
 
 
 def test_snapshot_includes_marginalia_telemetry(hab):

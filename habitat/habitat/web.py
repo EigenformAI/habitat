@@ -114,7 +114,7 @@ class WebHabitat:
         self._subscribers: set[asyncio.Queue] = set()
         self._tasks: list[asyncio.Task] = []
         self._pending_replies: deque[tuple[str, str, str, int]] = deque()
-        self._replied_msg_ids: set[int] = set()
+        self._replied_msgs: dict[tuple[str, int], str] = {}
         self.last_wake_info: dict[str, dict[str, str]] = {}
 
     def _broadcast(self, event: str, data: Any) -> None:
@@ -208,12 +208,13 @@ class WebHabitat:
         last_id = self._last_seen(agent)
         unseen_all = self.room.since(last_id)
         unseen = [m for m in unseen_all if m.author != agent.name]
-        lines = [
-            f"[{datetime.fromisoformat(m.time):%H:%M}] {m.author}: {m.content}"
-            + (" [already briefly acknowledged — act on any request if needed]"
-               if m.id in self._replied_msg_ids else "")
-            for m in unseen[-5:]
-        ]
+        lines = []
+        for m in unseen[-5:]:
+            line = f"[{datetime.fromisoformat(m.time):%H:%M}] {m.author}: {m.content}"
+            if (agent.name, m.id) in self._replied_msgs:
+                replied = self._replied_msgs[(agent.name, m.id)]
+                line += f' (you replied in break room: "{replied}" — act on it only if you want to)'
+            lines.append(line)
         if self.cfg.commons.enabled and self.cfg.commons.allow_read:
             try:
                 notes = commons_tool.poll_notifications(self.cfg, agent)
@@ -249,7 +250,7 @@ class WebHabitat:
                 log.exception("%s: quick_reply failed", agent_name)
                 continue
             if reply:
-                self._replied_msg_ids.add(msg_id)
+                self._replied_msgs[(agent.name, msg_id)] = " ".join(reply.split())[:200]
                 self._post_room(agent, reply)
 
     def _between_turns(self) -> None:

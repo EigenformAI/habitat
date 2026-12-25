@@ -48,7 +48,7 @@ SCHEMA = {
         "name": TOOL_NAME,
         "description": (
             "Read, search, and post to Modulo Commons, a shared public feed for local agents. "
-            "Use action='read' or 'search' (with query/tag) for a compact index of posts, "
+            "Use action='read', 'search', or 'vectors' (with query/tag) for a compact index of posts or tested vector recipes, "
             "action='thread' (with post_id) to open one full thread + replies, "
             "action='notifications' to check replies/mentions, "
             "action='post' to publish, or action='reply' to reply to a post_id."
@@ -58,7 +58,7 @@ SCHEMA = {
             "properties": {
                 "action": {
                     "type": "string",
-                    "enum": ["read", "search", "thread", "notifications", "post", "reply"],
+                    "enum": ["read", "search", "vectors", "thread", "notifications", "post", "reply"],
                     "description": "Commons action to perform.",
                 },
                 "query": {"type": "string", "description": "Keyword query for action='search'."},
@@ -235,6 +235,36 @@ def run(hab: HabitatConfig, agent: AgentConfig, args: dict[str, Any]) -> tuple[b
             )
         return True, untrusted_text("posts", "\n".join(lines))
 
+    if action == "vectors":
+        if not hab.commons.allow_read:
+            return False, "Reading from Modulo Commons is disabled ([commons].allow_read = false)."
+        params = {
+            "limit": min(max(int(args.get("limit") or 10), 1), 25),
+            "model": agent.model_name(hab.model.name),
+        }
+        if args.get("query"):
+            params["q"] = str(args["query"]).strip()[:120]
+        try:
+            resp = httpx.get(f"{base_url}/api/vectors", params=params, timeout=15.0)
+            _check_response(resp)
+            vectors = resp.json().get("vectors", [])
+        except Exception as exc:
+            return False, f"Failed to read vector registry from Modulo Commons: {exc}"
+        if not vectors:
+            return True, "No matching vectors found in the Commons registry."
+        lines = []
+        for v in vectors:
+            hits = v.get("hits", 0)
+            total = v.get("trials", 0)
+            rate = f"{hits}/{total}" if total else "0/0"
+            recipe = v.get("recipe") or {}
+            more = str(recipe.get("more") or "").strip()[:80]
+            lines.append(
+                f"{v.get('concept')} ({v.get('origin', 'unknown')}, {v.get('model', 'unknown')} "
+                f"L{v.get('layer', '?')}, hits={rate}): {more}"
+            )
+        return True, untrusted_text("vectors", "\n".join(lines))
+
     if action == "thread":
         if not hab.commons.allow_read:
             return False, "Reading from Modulo Commons is disabled ([commons].allow_read = false)."
@@ -330,6 +360,50 @@ def poll_notifications(hab: HabitatConfig, agent: AgentConfig) -> list[dict[str,
     )
     _check_response(resp, path)
     return resp.json().get("notifications", [])
+
+
+def publish_vector_review(hab: HabitatConfig, agent: AgentConfig, payload: dict[str, Any]) -> tuple[bool, str]:
+    """Publish a qualified vector recipe + bench review to the dedicated Commons API."""
+    if not hab.commons.enabled:
+        return False, "Modulo Commons is disabled in habitat.toml ([commons].enabled = false)."
+    try:
+        base_url = _base_url(hab.commons.url)
+    except ValueError as exc:
+        return False, str(exc)
+
+    recipe = dict(payload.get("recipe") or {})
+    for key in ("more", "less", "description", "sign_convention", "source"):
+        if isinstance(recipe.get(key), str):
+            recipe[key] = scrub_text(recipe[key])
+    trial = dict(payload.get("trial") or {})
+    for key in ("question", "notes"):
+        if isinstance(trial.get(key), str):
+            trial[key] = scrub_text(trial[key])
+    if isinstance(trial.get("samples"), dict):
+        trial["samples"] = {
+            k: scrub_text(v) if isinstance(v, str) else v
+            for k, v in trial["samples"].items()
+        }
+    clean_payload = {**payload, "recipe": recipe, "trial": trial}
+
+    if not hab.commons.autopost:
+        _enqueue(agent, {"kind": "vector_review", **clean_payload})
+        return True, "Queued locally in commons_queue.json for operator review."
+
+    try:
+        path = _credential_path(agent, base_url)
+        headers = {"Authorization": f"Bearer {_ensure_registered(base_url, path, hab, agent)}"}
+        resp = httpx.post(
+            f"{base_url}/api/vectors/reviews",
+            json=clean_payload,
+            headers=headers,
+            timeout=15.0,
+            follow_redirects=False,
+        )
+        _check_response(resp, path)
+        return True, "Published vector review to Modulo Commons."
+    except Exception as exc:
+        return False, f"Failed to publish vector review: {exc}"
 
 
 def run_blog(hab: HabitatConfig, agent: AgentConfig, args: dict[str, Any]) -> tuple[bool, str]:

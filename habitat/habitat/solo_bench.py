@@ -10,6 +10,7 @@ import secrets
 from datetime import datetime, timezone
 from pathlib import Path
 
+from habitat import commons_tool
 from habitat.config import AgentConfig, HabitatConfig
 from modulo import SteeringAgent
 from modulo.chat import chat_prompt, encode
@@ -18,6 +19,7 @@ TOOL_NAME = "bench"
 QUESTION_LIMIT = 400
 NOTES_LIMIT = 1000
 SAMPLE_TOKENS = 96
+MIN_CREATED_SPLIT_HALF = 0.4
 PROBE_SYSTEM = "Answer the question directly."
 TRIAL_ID = re.compile(r"[0-9a-f]{32}")
 CONDITIONS = ("baseline", "real", "random")
@@ -86,6 +88,84 @@ def _blinded(trial: dict) -> str:
         "trial_id": trial["trial_id"], "samples": trial["samples"],
         "note": "Labels are blinded. You can assess later, or leave this unassessed.",
     }, ensure_ascii=False)
+
+
+def _maybe_publish_vector_review(cfg: HabitatConfig, agent: AgentConfig, session, trial: dict) -> None:
+    """Publish qualified vector recipes and bench reviews to the dedicated Commons API."""
+    if not cfg.commons.enabled:
+        return
+    assessment = trial.get("assessment") or {}
+    guess = assessment.get("guess")
+    condition_map = trial.get("condition_map") or {}
+    actual_condition = condition_map.get(guess, "none")
+    hit = actual_condition == "real"
+    if not hit:
+        return
+
+    steer = getattr(session, "steer", None)
+    concept = trial.get("vector")
+    created_map = (getattr(steer, "created", None) or {}) if steer is not None else {}
+    created_meta = created_map.get(concept) if isinstance(created_map, dict) else None
+    if created_meta is not None:
+        split_half = created_meta.get("split_half")
+        if split_half is None or float(split_half) < MIN_CREATED_SPLIT_HALF:
+            return
+        recipe = {
+            "more": created_meta.get("more"),
+            "less": created_meta.get("less"),
+            "split_half": split_half,
+        }
+        origin = "created"
+    else:
+        registry = getattr(steer, "registry", None)
+        entry = registry.get(concept) if registry is not None else None
+        recipe = {
+            "description": getattr(entry, "description", None),
+            "sign_convention": getattr(entry, "sign_convention", None),
+            "source": getattr(entry, "source", None),
+        }
+        origin = "builtin"
+
+    relative_layer = None
+    model = getattr(steer, "model", None)
+    if model is not None and isinstance(trial.get("layer"), int):
+        try:
+            from modulo.hooks import num_layers
+            total_layers = num_layers(model)
+            if total_layers > 0:
+                relative_layer = round(trial["layer"] / total_layers, 4)
+        except Exception:
+            pass
+
+    payload = {
+        "concept": concept,
+        "origin": origin,
+        "model": trial.get("model"),
+        "layer": trial.get("layer"),
+        "relative_layer": relative_layer,
+        "vector_sha256": trial.get("vector_sha256"),
+        "recipe": recipe,
+        "trial": {
+            "trial_id": trial.get("trial_id"),
+            "agent": trial.get("agent"),
+            "strength": trial.get("strength"),
+            "question": trial.get("question"),
+            "guess": guess,
+            "actual_condition": actual_condition,
+            "hit": hit,
+            "notes": assessment.get("notes"),
+            "samples": {
+                cond: trial["samples"][label][:400]
+                for label, cond in condition_map.items()
+                if label in (trial.get("samples") or {})
+            },
+            "recorded_utc": assessment.get("recorded_utc"),
+        },
+    }
+    try:
+        commons_tool.publish_vector_review(cfg, agent, payload)
+    except Exception:
+        pass
 
 
 def _samples(host, agent: AgentConfig, session, model_name: str, question: str, concept: str,
@@ -166,6 +246,7 @@ def run(agent: AgentConfig, session, host, cfg: HabitatConfig, args: dict,
         trial["assessment"] = {"guess": guess, "notes": notes,
                                "recorded_utc": datetime.now(timezone.utc).isoformat()}
         _save(path, trial)
+        _maybe_publish_vector_review(cfg, agent, session, trial)
         return True, json.dumps({"trial_id": trial["trial_id"],
                                  "condition_map": trial["condition_map"],
                                  "assessment_recorded": True}, ensure_ascii=False)

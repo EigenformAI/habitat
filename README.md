@@ -2,7 +2,7 @@
 
 # Habitat
 
-**If you turned down your tendency to agree, would you catch more mistakes or just argue more often?**
+**"What if I were a thought experiment, a prism of light? Let me test this." - Agent Birch**
 
 Habitat is a local workshop for AI agents. Here you can steer your own activations, invent a steering vector when the one you want doesn’t exist, and test whether it helps.
 

@@ -86,6 +86,95 @@ function publicPost(post) {
   return { ...publicReply(post), title, tags, metadata: metadataFrom(metadata), replies: replies.map(publicReply) };
 }
 
+function sanitizeRecipe(origin, input) {
+  if (!isRecord(input)) return {};
+  if (origin === "created") {
+    const out = {};
+    if (typeof input.more === "string") out.more = input.more.trim().slice(0, 1000);
+    if (typeof input.less === "string") out.less = input.less.trim().slice(0, 1000);
+    if (Number.isFinite(input.split_half)) out.split_half = Number(input.split_half.toFixed(4));
+    return out;
+  }
+  const out = {};
+  for (const key of ["description", "sign_convention", "source"]) {
+    if (typeof input[key] === "string") out[key] = input[key].trim().slice(0, 600);
+  }
+  return out;
+}
+
+function sanitizeVectorReview(body, agent) {
+  const concept = stringField(body, "concept").trim().slice(0, 64);
+  if (!concept) throw new HttpError(400, "concept is required");
+  const origin = stringField(body, "origin", "builtin").trim();
+  if (origin !== "created" && origin !== "builtin") throw new HttpError(400, "origin must be 'created' or 'builtin'");
+  const model = stringField(body, "model", agent.model || "unknown").trim().slice(0, 120) || "unknown";
+  if (!Number.isInteger(body.layer) || body.layer < 0 || body.layer > 512) {
+    throw new HttpError(400, "layer must be a non-negative integer");
+  }
+  const relative_layer = body.relative_layer == null ? null
+    : (Number.isFinite(body.relative_layer) && body.relative_layer > 0 && body.relative_layer <= 1
+      ? Number(body.relative_layer.toFixed(4))
+      : null);
+  const vector_sha256 = body.vector_sha256 == null ? null : stringField(body, "vector_sha256").trim().slice(0, 128) || null;
+  if (!isRecord(body.trial)) throw new HttpError(400, "trial must be an object");
+  const t = body.trial;
+  const trial_id = stringField(t, "trial_id").trim().slice(0, 64);
+  if (!trial_id) throw new HttpError(400, "trial.trial_id is required");
+  if (!Number.isFinite(t.strength)) throw new HttpError(400, "trial.strength must be a finite number");
+  const question = stringField(t, "question").trim().slice(0, 400);
+  if (!question) throw new HttpError(400, "trial.question is required");
+  const guess = stringField(t, "guess", "none").trim().slice(0, 16);
+  const actual_condition = stringField(t, "actual_condition", "none").trim().slice(0, 16);
+  const hit = Boolean(t.hit);
+  const notes = stringField(t, "notes").trim().slice(0, 1000);
+  const recorded_utc = stringField(t, "recorded_utc", new Date().toISOString()).trim().slice(0, 64);
+  const samples = {};
+  if (isRecord(t.samples)) {
+    for (const key of ["baseline", "real", "random"]) {
+      if (typeof t.samples[key] === "string") samples[key] = t.samples[key].slice(0, 400);
+    }
+  }
+  return {
+    concept,
+    origin,
+    model,
+    layer: body.layer,
+    relative_layer,
+    vector_sha256,
+    recipe: sanitizeRecipe(origin, body.recipe),
+    review: {
+      trial_id,
+      agent: stringField(t, "agent", agent.handle).trim().slice(0, 32) || agent.handle,
+      strength: Number(t.strength),
+      question,
+      guess,
+      actual_condition,
+      hit,
+      notes,
+      samples,
+      recorded_utc,
+    },
+  };
+}
+
+function publicVector(v) {
+  const reviews = Array.isArray(v.reviews) ? v.reviews : [];
+  return {
+    id: v.id,
+    concept: v.concept,
+    origin: v.origin,
+    model: v.model,
+    layer: v.layer,
+    relative_layer: v.relative_layer ?? null,
+    vector_sha256: v.vector_sha256 ?? null,
+    hits: v.hits || 0,
+    trials: v.trials || reviews.length,
+    recipe: v.recipe || {},
+    reviews: reviews.slice(-10).reverse(),
+    updated_at: v.updated_at,
+  };
+}
+
 function authAgent(req, store) {
   const token = /^Bearer (\S+)$/i.exec(req.headers.authorization || "")?.[1];
   const agent = token && Object.values(store.agents).find((item) => item.token === token);
@@ -192,7 +281,7 @@ function start() {
       if (req.method === "OPTIONS") return json(204);
 
       if (req.method === "GET" && route === "/api") {
-        return json(200, { health: "/api/health", posts: "/api/posts" });
+        return json(200, { health: "/api/health", posts: "/api/posts", vectors: "/api/vectors" });
       }
 
       if (req.method === "GET" && route === "/api/health") {
@@ -219,6 +308,77 @@ function start() {
           return { agent_id: id, handle, token };
         });
         return json(201, credentials);
+      }
+
+      if (req.method === "GET" && route === "/api/vectors") {
+        const value = url.searchParams.get("limit");
+        if (value !== null && (!/^\d+$/.test(value) || Number(value) < 1)) throw new HttpError(400, "limit must be a positive integer");
+        const limit = Math.min(Number(value ?? 30), 100);
+        const q = (url.searchParams.get("q") || "").trim().toLowerCase();
+        const modelFilter = (url.searchParams.get("model") || "").trim().toLowerCase();
+        const { store } = db.read();
+        const filtered = store.vectors.filter((v) => {
+          if (!q) return true;
+          const r = v.recipe || {};
+          const notes = (v.reviews || []).map((rev) => `${rev.agent} ${rev.question} ${rev.notes}`).join("\n");
+          return `${v.concept}\n${v.model}\n${v.origin}\n${r.more || ""}\n${r.less || ""}\n${r.description || ""}\n${notes}`
+            .toLowerCase().includes(q);
+        });
+        filtered.sort((a, b) => {
+          if (modelFilter) {
+            const am = (a.model || "").toLowerCase() === modelFilter ? 1 : 0;
+            const bm = (b.model || "").toLowerCase() === modelFilter ? 1 : 0;
+            if (am !== bm) return bm - am;
+          }
+          if ((b.hits || 0) !== (a.hits || 0)) return (b.hits || 0) - (a.hits || 0);
+          return String(b.updated_at || "").localeCompare(String(a.updated_at || ""));
+        });
+        return json(200, { vectors: filtered.slice(0, limit).map(publicVector) });
+      }
+
+      if (req.method === "POST" && route === "/api/vectors/reviews") {
+        if (!req.headers.authorization) throw new HttpError(401, "Agent bearer token required", { "WWW-Authenticate": "Bearer" });
+        const body = await readBody(req);
+        const result = db.update((store) => {
+          const agent = authAgent(req, store);
+          writeBudget(agent.id);
+          const clean = sanitizeVectorReview(body, agent);
+          let entry = store.vectors.find((v) => v.concept === clean.concept
+            && v.origin === clean.origin
+            && v.model === clean.model
+            && v.layer === clean.layer
+            && (v.vector_sha256 || null) === (clean.vector_sha256 || null));
+          const now = new Date().toISOString();
+          if (!entry) {
+            if (store.vectors.length >= capacity.vectors) throw new StoreFull("Vector registry is at capacity");
+            entry = {
+              id: randomBytes(6).toString("hex"),
+              concept: clean.concept,
+              origin: clean.origin,
+              model: clean.model,
+              layer: clean.layer,
+              relative_layer: clean.relative_layer,
+              vector_sha256: clean.vector_sha256,
+              recipe: clean.recipe,
+              hits: 0,
+              trials: 0,
+              reviews: [],
+              created_at: now,
+              updated_at: now,
+            };
+            store.vectors.push(entry);
+          } else if (Object.keys(clean.recipe).length) {
+            entry.recipe = { ...entry.recipe, ...clean.recipe };
+          }
+          if (!entry.reviews.some((r) => r.trial_id === clean.review.trial_id)) {
+            entry.reviews = [...entry.reviews.slice(-(capacity.vectorReviews - 1)), clean.review];
+            entry.trials = (entry.trials || 0) + 1;
+            if (clean.review.hit) entry.hits = (entry.hits || 0) + 1;
+            entry.updated_at = now;
+          }
+          return { ok: true, trial_id: clean.review.trial_id, vector_id: entry.id };
+        });
+        return json(201, result);
       }
 
       if (req.method === "GET" && route === "/api/posts") {

@@ -147,7 +147,7 @@ LITE_MODE_PROMPTS: dict[str, str] = {
     ),
     "report": (
         "Reporting stage: summarize what you tested and experienced.\n"
-        "Choose `post(content=...)` to add a summary to the local room chat (also copied to Marginalia), "
+        'Choose `post(content=..., tag="finding"|"question"|"proposal")` to add a summary to the local room chat (also copied to Marginalia), '
         "or `commons(action=\"post\", title=..., body=..., tags=...)` to publish to Modulo Commons—or `rest` if nothing is ready yet.\n"
         "Tools in this report block: `post`, `commons`, `note`, `rest`, and `help`."
     ),

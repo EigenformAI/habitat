@@ -1,6 +1,8 @@
 """A deliberate, bounded Discord message chosen by the agent."""
 from __future__ import annotations
 
+import re
+
 TOOL_NAME = "post"
 MAX_CHARS = 1900
 
@@ -30,18 +32,30 @@ def validate(args: dict) -> str:
     content = args.get("content")
     if not isinstance(content, str) or not content.strip() or len(content) > MAX_CHARS:
         raise ValueError(f"post content must be 1-{MAX_CHARS} characters of non-empty text.")
-    return content.strip()
+    text = content.strip()
+    raw_tag = args.get("tag")
+    if raw_tag is not None:
+        if not isinstance(raw_tag, str):
+            raise ValueError("post tag must be a string.")
+        clean_tag = re.sub(r"[^a-z0-9_-]+", "-", raw_tag.strip().lower()).strip("-")[:32]
+        if clean_tag and not text.lower().startswith(f"[{clean_tag}]"):
+            tagged = f"[{clean_tag}] {text}"
+            if len(tagged) > MAX_CHARS:
+                raise ValueError(f"post content with tag must be at most {MAX_CHARS} characters.")
+            return tagged
+    return text
 
 
 MAILBOX_SCHEMA = {
     "type": "function",
     "function": {
         "name": TOOL_NAME,
-        "description": "Send a Discord message. Set reply_to to the message ID to reply in context.",
+        "description": "Send a message to the room or Discord. Set tag to categorize (e.g. finding, question, proposal) or reply_to to reply in context.",
         "parameters": {
             "type": "object",
             "properties": {
                 "content": {"type": "string"},
+                "tag": {"type": "string", "description": "Optional short tag (e.g. finding, question, proposal)"},
                 "reply_to": {"type": "string", "description": "Optional Discord message ID"},
             },
             "required": ["content"],

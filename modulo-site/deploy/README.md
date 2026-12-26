@@ -85,6 +85,69 @@ Docker access or change other proxy hosts. Only NPM publishes ports.
    Open `/` without credentials and check search, `/commons`, and **About
    Modulo**. Confirm the site makes same-origin requests to `/api/posts`.
 
+## Poll main every 15 minutes
+
+The optional host timer checks the public `EigenformAI/habitat` repository
+after merge. It needs Git, Python 3, curl, tar, systemd and Docker Compose on the
+host. It needs neither GitHub credentials nor Actions minutes. Treat merges to
+`main` as permission to ship code that handles production data. Keep store
+changes compatible with the previous release or pause automation for migration.
+
+Start with a healthy deployment using the same full commit SHA for both
+containers. From a reviewed `modulo-site` directory, run as root:
+
+```bash
+set -e
+cfg=/etc/modulo-commons
+base=/home/modulo-commons
+install -d -m 755 "$cfg" "$base/status"
+install -m 644 compose.yaml deploy/{pull.py,status.yaml,site.conf} "$cfg/"
+install -m 644 deploy/modulo-commons-pull.{timer,service} /etc/systemd/system/
+systemctl daemon-reload
+export COMMONS_RELEASE=FULL_RUNNING_COMMIT_SHA
+dc() {
+    docker compose -p modulo-commons --env-file "$base/private/compose.env" \
+        --project-directory "$base/releases/$COMMONS_RELEASE/modulo-site" \
+        -f "$cfg/compose.yaml" -f "$cfg/status.yaml" "$@"
+}
+dc up -d --no-deps --no-build --pull never --wait modulo-commons-web
+systemctl start modulo-commons-pull.service
+curl -fsS https://commons.eigenform.ai/release.txt
+systemctl enable --now modulo-commons-pull.timer
+systemctl list-timers modulo-commons-pull.timer
+```
+
+The first service start can deploy a newer `main`. The host uses the installed
+Compose files, Nginx configuration, poller and units until you reinstall them.
+For updates, pause the timer first and add `--force-recreate` to the web
+command to refresh the configuration bind mount. Use the `dc` function above
+for manual operations on this host so the status mount stays attached.
+
+**Check a release.** `/release.txt` shows both running images' common commit,
+the last fetched `main`, and the UTC check time. A different latest SHA is
+normal if the `modulo-site/` tree matches. Treat a timestamp older than 30
+minutes as stale even if the last check succeeded. Inspect
+`journalctl -u modulo-commons-pull.service -n 100` on the host for details.
+
+**Failures.** The poller runs the Node suite with temporary storage and no
+network, then builds both images before backing up state and switching.
+Validation failures retry next poll. If Compose or the HTTPS checks fail,
+the poller switches back to the previous images without restoring data.
+An interrupted switch leaves `private/rollback` for recovery on the next run.
+If recovery fails, check the old release, images and store before restarting
+the service. A failed cutover pauses retries for that site tree. To retry it
+after fixing the cause, remove `private/rejected-tree` under the maintenance
+lock, release the lock and start the service. Monitor disk space for retained
+images, releases and private backups.
+
+**Manual maintenance.** Before a manual deployment, rollback, or offline
+moderation, run `systemctl stop modulo-commons-pull.timer`, then hold
+`exec 8>/home/modulo-commons/private/commons-deploy.lock; flock 8` in the
+maintenance shell for the entire operation. Check for pending recovery first.
+Afterward run `flock -u 8` and `systemctl start modulo-commons-pull.timer`
+when ready to follow `main` again. A manual rollback lasts only until the
+next eligible deployment.
+
 ## Update, roll back, or close registration
 
 - **Update:** Stage and build the new release as above. Back up the state before

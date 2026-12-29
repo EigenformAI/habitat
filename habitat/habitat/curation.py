@@ -205,6 +205,8 @@ def run_star_tool(
     store_root: Optional[Path] = None,
 ) -> tuple[bool, str]:
     action = str((args or {}).get("action") or "").strip()
+    if not action and isinstance(args, dict) and args.get("trace_id"):
+        action = "star"
     if action == "list":
         stars = active_stars(agent_home)
         return True, json.dumps({"count": len(stars), "stars": stars}, ensure_ascii=False)
@@ -229,7 +231,10 @@ def run_star_tool(
         return True, json.dumps({"ok": True, "unstarred": tid, **res}, ensure_ascii=False)
     if action == "revert_adapter":
         return revert_adapter(store_root, reason=str(args.get("reason") or ""))
-    return False, f"Unknown star action {action!r}."
+    return False, (
+        f"Unknown star action {action!r}. Use action='star', 'unstar', 'list', or 'revert_adapter', "
+        'e.g. {"action":"star","trace_id":"last","skill_tag":"steering","reason":"what worked and why"}'
+    )
 
 
 def split_train_holdout(

@@ -262,6 +262,15 @@ def test_star_accepts_last_trace_id(tmp_path: Path):
     )
     ok, res = curation.run_star_tool(home, {"action": "star", "trace_id": "last", "skill_tag": "reasoning", "reason": "clean multi-step synthesis"})
     assert ok and tr["trace_id"] in res
+    tr2 = memory.record_trace(
+        home, session_id="s1", wake=1, step=1, model="fake", adapter=None,
+        prompt="p2", messages=[{"role": "user", "content": "p2"}],
+        raw_output="out2", prose="out2", steering_before={}, steering_after={},
+    )
+    ok2, res2 = curation.run_star_tool(home, {"trace_id": "last", "skill_tag": "steering", "reason": "omitted action defaults to star"})
+    assert ok2 and tr2["trace_id"] in res2
+    ok3, err3 = curation.run_star_tool(home, {"reason": "missing action and trace_id"})
+    assert not ok3 and "Use action='star'" in err3
 
 
 def test_star_rejects_empty_reason_and_caps_numbered_tag_family(tmp_path: Path):

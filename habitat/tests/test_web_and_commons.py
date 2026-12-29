@@ -288,10 +288,10 @@ def test_quick_reply_posts_and_marks_room_mentions(hab, monkeypatch):
     assert seen == [("operator", "@ash please test verbosity", "")]
     assert web.room.messages[-1].author == "ash"
     assert web.room.messages[-1].content == "On it next block!"
-    # When ash's research loop checks its inbox, the already-acknowledged message is annotated.
+    # When ash's research loop checks its inbox, the paired break-room reply is included.
     web._set_last_seen(agent, msg.id - 1)
     mentions, _ = web._room_mentions(agent)
-    assert "[already briefly acknowledged" in mentions
+    assert 'you replied in break room: "On it next block!"' in mentions
 
 
 def test_snapshot_includes_marginalia_telemetry(hab):
@@ -334,3 +334,55 @@ def test_snapshot_includes_marginalia_telemetry(hab):
     assert ash["wake_reason"] == "Manual check-in"
     assert ash["starred_count"] == 1
     assert ash["recent_bench"] == [{"wake": 3, "concept": "verbosity", "strength": -2, "outcome": "hit"}]
+
+
+def test_solo_log_tools_extract_action_args_and_snippet(hab):
+    pytest.importorskip("fastapi")
+    import json
+    from habitat.web import WebHabitat
+
+    agent = hab.agent("ash")
+    log_dir = agent.home / "solo-logs"
+    log_dir.mkdir(parents=True, exist_ok=True)
+    rec = {
+        "time": "2026-12-22T10:00:00+00:00",
+        "kind": "research_turn",
+        "block": 2,
+        "turn": 3,
+        "budget": 8,
+        "steering_after": {},
+        "raw_output": '{"name": "bench", "arguments": {"action": "compare", "concept": "clarity", "strength": 0.5}}',
+        "tools": [{"name": "bench", "action": "compare", "ok": False, "error": "Pending trial abc is still open."}],
+    }
+    (log_dir / "s1.jsonl").write_text(json.dumps(rec) + "\n", encoding="utf-8")
+
+    host = ModelHost(hab.model.name, loader=lambda: (None, None))
+    snap = WebHabitat(hab, host=host).snapshot()
+    ash = next(a for a in snap["agents"] if a["name"] == "ash")
+    assert ash["recent_calls"][-1]["message"] == "compare · clarity @ 0.5 — Pending trial abc is still open."
+
+
+def test_last_report_copied_to_marginalia(hab):
+    pytest.importorskip("fastapi")
+    import json
+    from habitat.web import WebHabitat
+
+    agent = hab.agent("ash")
+    log_dir = agent.home / "solo-logs"
+    log_dir.mkdir(parents=True, exist_ok=True)
+    rec = {
+        "time": "2026-12-22T12:00:00+00:00",
+        "kind": "research_turn",
+        "block": 4,
+        "turn": 1,
+        "budget": 4,
+        "steering_after": {},
+        "raw_output": '{"name": "post", "arguments": {"content": "Clarity vector improved direct answers."}}',
+        "tools": [{"name": "post", "action": None, "ok": True}],
+    }
+    (log_dir / "s1.jsonl").write_text(json.dumps(rec) + "\n", encoding="utf-8")
+
+    host = ModelHost(hab.model.name, loader=lambda: (None, None))
+    snap = WebHabitat(hab, host=host).snapshot()
+    ash = next(a for a in snap["agents"] if a["name"] == "ash")
+    assert ash["last_report"] == "Clarity vector improved direct answers."

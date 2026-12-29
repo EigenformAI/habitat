@@ -38,17 +38,26 @@ def registry_dir_for(model_name: str, base_dir: Optional[Path] = None) -> Path:
     return Path(base_dir or DEFAULT_VECTORS_DIR) / _model_slug(model_name)
 
 
+LEGACY_STRENGTH_SCALE = 15.0
+
+
 @dataclass
 class VectorEntry:
     name: str
     file: str
     layer: int
     description: str = ""
-    safe_strength_min: float = -10.0
-    safe_strength_max: float = 10.0
+    safe_strength_min: float = -0.67
+    safe_strength_max: float = 0.67
     sign_convention: str = ""
     source: str = ""
     format: str = "single"  # 'single' or 'per_layer'
+
+    def __post_init__(self):
+        # Migrate legacy [-15, +15] vector metadata to normalized [-1.0, +1.0].
+        if abs(self.safe_strength_min) > 1.0 or abs(self.safe_strength_max) > 1.0:
+            self.safe_strength_min = round(self.safe_strength_min / LEGACY_STRENGTH_SCALE, 2)
+            self.safe_strength_max = round(self.safe_strength_max / LEGACY_STRENGTH_SCALE, 2)
 
     def load_vector(self, vectors_dir: Path) -> torch.Tensor:
         """Load the actual vector tensor for this entry's layer."""

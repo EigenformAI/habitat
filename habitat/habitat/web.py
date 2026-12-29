@@ -18,7 +18,7 @@ from fastapi.responses import FileResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
-from habitat import commons_tool, memory, training
+from habitat import commons_tool, memory, state_view, training
 from habitat.config import AgentConfig, HabitatConfig
 from habitat.gpu import Broker, ModelHost, detect_vram_gb, hf_loader
 from habitat.research_block import ResearchMind
@@ -92,104 +92,7 @@ class LocalRoom:
 
 
 def _agent_telemetry(agent: AgentConfig) -> dict[str, Any]:
-    out: dict[str, Any] = {
-        "steering": {},
-        "adapter": None,
-        "wake": 0,
-        "turn": 0,
-        "budget": 0,
-        "last_turn_at": None,
-        "starred_count": 0,
-        "recent_bench": [],
-        "created_vectors": [],
-        "recent_calls": [],
-    }
-    solo_dir = agent.home / "solo-logs" / agent.epoch
-    logs_dir = agent.home / "logs"
-    files = sorted(solo_dir.glob("*.jsonl")) if solo_dir.exists() else []
-    if not files and logs_dir.exists():
-        files = sorted(logs_dir.glob("*.jsonl"))
-    if not files:
-        return out
-    try:
-        lines = files[-1].read_text(encoding="utf-8").splitlines()
-        created: dict[str, dict[str, Any]] = {}
-        calls: list[dict[str, Any]] = []
-        trials: dict[str, dict[str, Any]] = {}
-        benches: list[dict[str, Any]] = []
-        starred = 0
-        for line in lines:
-            if not line.strip():
-                continue
-            rec = json.loads(line)
-            if "steering_after" in rec:
-                out["steering"] = rec.get("steering_after") or {}
-                out["adapter"] = rec.get("adapter")
-                out["wake"] = rec.get("wake", rec.get("block", 0))
-            if rec.get("turn"):
-                out["turn"] = rec.get("turn", 0)
-                out["budget"] = rec.get("budget", 0)
-                out["last_turn_at"] = rec.get("time")
-            wake_num = rec.get("wake", rec.get("block", 0))
-            for c in (rec.get("modulo_calls") or []) + (rec.get("afterlife_calls") or []) + (rec.get("tools") or []):
-                name = c.get("name")
-                args = c.get("arguments") or {}
-                ok = bool(c.get("ok"))
-                msg = str(c.get("message") or "")
-                calls.append({
-                    "wake": wake_num,
-                    "name": name,
-                    "arguments": args,
-                    "ok": ok,
-                    "message": msg[:240],
-                })
-                if name == "star" and ok and args.get("action") == "star":
-                    starred += 1
-                elif name == "bench" and ok:
-                    try:
-                        payload = json.loads(msg) if msg.startswith("{") else {}
-                    except ValueError:
-                        payload = {}
-                    action = args.get("action")
-                    if action == "compare" and payload.get("trial_id"):
-                        trials[str(payload["trial_id"])] = {
-                            "concept": args.get("concept"),
-                            "strength": args.get("strength"),
-                        }
-                        if payload.get("tie"):
-                            benches.append({
-                                "wake": wake_num,
-                                "concept": args.get("concept"),
-                                "strength": args.get("strength"),
-                                "outcome": "tie",
-                            })
-                    elif action == "assess":
-                        info = trials.get(str(args.get("trial_id") or ""), {})
-                        cmap = payload.get("condition_map") or {}
-                        guess = args.get("guess")
-                        hit = bool(guess and cmap.get(guess) == "real")
-                        benches.append({
-                            "wake": wake_num,
-                            "concept": info.get("concept") or "bench",
-                            "strength": info.get("strength"),
-                            "outcome": "hit" if hit else ("none" if guess == "none" else "miss"),
-                        })
-                elif name == "create" and ok:
-                    m = CONSISTENCY_RE.search(msg)
-                    vname = str(args.get("name") or args.get("concept") or "custom")
-                    created[vname] = {
-                        "name": vname,
-                        "more": str(args.get("more") or "")[:90],
-                        "less": str(args.get("less") or "")[:90],
-                        "consistency": float(m.group(1)) if m else None,
-                    }
-        out["starred_count"] = starred
-        out["recent_bench"] = benches[-5:]
-        out["created_vectors"] = list(created.values())[-6:]
-        out["recent_calls"] = calls[-8:]
-    except Exception:
-        pass
-    return out
+    return state_view.project_agent_state(agent)
 
 
 class WebHabitat:
@@ -211,7 +114,7 @@ class WebHabitat:
         self._subscribers: set[asyncio.Queue] = set()
         self._tasks: list[asyncio.Task] = []
         self._pending_replies: deque[tuple[str, str, str, int]] = deque()
-        self._replied_msg_ids: set[int] = set()
+        self._replied_msgs: dict[tuple[str, int], str] = {}
         self.last_wake_info: dict[str, dict[str, str]] = {}
 
     def _broadcast(self, event: str, data: Any) -> None:
@@ -259,6 +162,9 @@ class WebHabitat:
                 "turn": tel["turn"],
                 "budget": tel["budget"],
                 "last_turn_at": tel["last_turn_at"],
+                "last_report": tel["last_report"],
+                "pending_trial": tel["pending_trial"],
+                "block_digests": tel["block_digests"],
                 "starred_count": tel["starred_count"],
                 "recent_bench": tel["recent_bench"],
                 "created_vectors": tel["created_vectors"],
@@ -302,12 +208,13 @@ class WebHabitat:
         last_id = self._last_seen(agent)
         unseen_all = self.room.since(last_id)
         unseen = [m for m in unseen_all if m.author != agent.name]
-        lines = [
-            f"[{datetime.fromisoformat(m.time):%H:%M}] {m.author}: {m.content}"
-            + (" [already briefly acknowledged — act on any request if needed]"
-               if m.id in self._replied_msg_ids else "")
-            for m in unseen[-5:]
-        ]
+        lines = []
+        for m in unseen[-5:]:
+            line = f"[{datetime.fromisoformat(m.time):%H:%M}] {m.author}: {m.content}"
+            if (agent.name, m.id) in self._replied_msgs:
+                replied = self._replied_msgs[(agent.name, m.id)]
+                line += f' (you replied in break room: "{replied}" — act on it only if you want to)'
+            lines.append(line)
         if self.cfg.commons.enabled and self.cfg.commons.allow_read:
             try:
                 notes = commons_tool.poll_notifications(self.cfg, agent)
@@ -343,7 +250,7 @@ class WebHabitat:
                 log.exception("%s: quick_reply failed", agent_name)
                 continue
             if reply:
-                self._replied_msg_ids.add(msg_id)
+                self._replied_msgs[(agent.name, msg_id)] = " ".join(reply.split())[:200]
                 self._post_room(agent, reply)
 
     def _between_turns(self) -> None:
@@ -353,9 +260,10 @@ class WebHabitat:
 
     async def _wake_once(self, agent: AgentConfig, reason: str) -> None:
         self.last_wake_info[agent.name] = {"reason": reason, "at": datetime.now(timezone.utc).isoformat()}
+        turns = 8 if self.cfg.model.lite else 25
         await self.broker.run(
             f"research:{agent.name}",
-            lambda: self.minds[agent.name].block(25, between_turns=self._between_turns),
+            lambda: self.minds[agent.name].block(turns, between_turns=self._between_turns),
         )
         self._drain_quick_replies()
         self._broadcast("state", self.snapshot())
@@ -381,6 +289,11 @@ class WebHabitat:
                 self.last_error = f"{agent.name}: {type(exc).__name__}: {exc}"
                 log.exception("%s: wake failed", agent.name)
                 self._broadcast("state", self.snapshot())
+            mind = self.minds[agent.name]
+            if getattr(mind, "_skip_cooldown", False):
+                mind._skip_cooldown = False
+                self.wake_reasons.setdefault(agent.name, f"Mode switch ({mind._next_mode})")
+                continue
             try:
                 await asyncio.wait_for(self.wake_events[agent.name].wait(), timeout=random.uniform(lo, hi) * 60)
                 self.wake_events[agent.name].clear()

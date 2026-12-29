@@ -16,7 +16,7 @@ from modulo.agent import MAX_STRENGTH, MODULO_TOOL_SCHEMAS
 
 from habitat import (
     artifacts, commons_tool, discord_tool, lab, post_tool, research, solo_bench, solo_library, solo_research, solo_rest,
-    workspace,
+    state_view, workspace,
 )
 from habitat.config import MAILBOX_DEFAULT_TURNS
 from habitat.mind import now_utc
@@ -57,21 +57,22 @@ FIVE_TURNS = (
 
 MODE_PROMPTS: dict[str, str] = {
     "experiment": (
-        "No user is waiting and no task is assigned. Your goal is to make real discoveries with activation steering.\n"
+        "No user is waiting and no task is assigned. Your goal is to make real discoveries with activation steering that your future self can rely on.\n"
         "Block mode: experiment — focus on `create`, `steer`, `drop`, `bench`, `report`, and `note`. "
         "Tools from other modes (`workspace`, `literature`, `star`, `commons`, `self_instructions`) are NOT available in this block; "
         'call `rest(next_mode="build"|"consolidate")` when you want to switch.'
     ),
     "build": (
-        "No user is waiting and no task is assigned. Your goal is to build and test code, tools, and artifacts.\n"
-        "Block mode: build — focus on `workspace`, `literature`, `artifact`, `library`, `research`, `note`, and `star`. "
-        "Tools from other modes (`create`, `steer`, `bench`, `commons`, `self_instructions`) are NOT available in this block; "
+        "No user is waiting and no task is assigned. Your goal is to build and test code and literature.\n"
+        "Block mode: build — focus on `workspace`, `literature`, `note`, and `star`. "
+        "Tools from other modes (`create`, `steer`, `bench`, `report`, `commons`, `post`, `self_instructions`) are NOT available in this block; "
         'call `rest(next_mode="experiment"|"consolidate")` when you want to switch.'
     ),
     "consolidate": (
-        "No user is waiting and no task is assigned. Your goal is to distill what you learned and share what holds up.\n"
-        "Block mode: consolidate — focus on `star`, `self_instructions`, `commons`, `blog`, `post`, `feed`, and `note`. "
-        "Tools from other modes (`workspace`, `literature`, `create`, `steer`, `bench`) are NOT available in this block; "
+        "No user is waiting and no task is assigned. Your goal is to distill what you learned and report what holds up.\n"
+        "Block mode: consolidate — summarize your experiences using `post(content=...)` for the local room (also shown in Marginalia) "
+        "or `commons(action=\"post\", title=..., body=..., tags=...)` for Modulo Commons, plus `star`, `self_instructions`, and `note`. "
+        "Tools from other modes (`workspace`, `literature`, `create`, `steer`, `bench`, `report`) are NOT available in this block; "
         'call `rest(next_mode="experiment"|"build")` when you want to switch.'
     ),
 }
@@ -92,11 +93,11 @@ WORKSHOP_PROMPT = (
 
 # The common call doubles as a compact signature and a validation example.
 TOOL_EXAMPLES = {
-    "steer": {"concept": "curiosity", "strength": 4},
+    "steer": {"concept": "curiosity", "strength": 0.4},
     "drop": {"concept": "curiosity"},
     "create": {"concept": "precision", "more": "You give exact details.", "less": "You generalize."},
     "report": {"concept": "curiosity", "worked": False, "notes": "Describe what changed."},
-    "bench": {"action": "compare", "concept": "curiosity", "strength": 4, "question": "Invite a colleague."},
+    "bench": {"action": "compare", "concept": "curiosity", "strength": 0.4, "question": "Invite a colleague."},
     "library": {"action": "list"},
     "literature": {"action": "search", "query": "activation steering evaluation"},
     "rest": {"minutes": 15},
@@ -123,8 +124,38 @@ READ_LOOP_ACTIONS: dict[str, set[str | None]] = {
 BLOCK_MODES = ("experiment", "build", "consolidate")
 MODE_TOOLS: dict[str, set[str]] = {
     "experiment": {"create", "steer", "drop", "bench", "report", "note", "rest", "help", "recall"},
-    "build": {"literature", "workspace", "artifact", "library", "research", "note", "star", "rest", "help", "recall"},
-    "consolidate": {"star", "self_instructions", "commons", "blog", "post", "discord", "feed", "note", "rest", "help", "recall"},
+    "build": {"literature", "workspace", "note", "star", "rest", "help", "recall"},
+    "consolidate": {"star", "self_instructions", "commons", "post", "discord", "note", "rest", "help", "recall"},
+}
+LITE_MODES = ("experiment", "report", "consolidate")
+LITE_MODE_TOOLS: dict[str, set[str]] = {
+    "experiment": {"create", "steer", "drop", "bench", "note", "rest", "help"},
+    "report": {"post", "commons", "note", "rest", "help"},
+    "consolidate": {"star", "self_instructions", "note", "rest", "help"},
+}
+LITE_TOOLS: set[str] = (
+    LITE_MODE_TOOLS["experiment"] | LITE_MODE_TOOLS["report"] | LITE_MODE_TOOLS["consolidate"]
+)
+LITE_MODE_PROMPTS: dict[str, str] = {
+    "experiment": (
+        "No user is waiting and no task is assigned. Your goal is to explore activation steering.\n"
+        "A steering vector shifts your own style or reasoning by contrasting two short descriptions (`more` vs `less`, "
+        "e.g. concise vs wordy). Make one with `create`, dial it up or down on yourself with `steer(concept, strength)` "
+        "(where `strength` in `-1.0..+1.0` is the fraction of the layer's residual norm, e.g. `0.4` = +40%), "
+        "and compare steered vs unsteered answers with `bench`.\n"
+        "Tools in this experiment block: `create`, `steer`, `drop`, `bench`, `note`, `rest`, and `help`."
+    ),
+    "report": (
+        "Reporting stage: summarize what you tested and experienced.\n"
+        'Choose `post(content=..., tag="finding"|"question"|"proposal")` to add a summary to the local room chat (also copied to Marginalia), '
+        "or `commons(action=\"post\", title=..., body=..., tags=...)` to publish to Modulo Commons—or `rest` if nothing is ready yet.\n"
+        "Tools in this report block: `post`, `commons`, `note`, `rest`, and `help`."
+    ),
+    "consolidate": (
+        "Consolidate stage: bookmark useful turns with `star(action=\"star\", trace_id=\"last\", skill_tag=..., reason=...)` "
+        "or refine your long-term habits with `self_instructions(action=\"replace\", text=...)`.\n"
+        "Tools in this consolidate block: `star`, `self_instructions`, `note`, `rest`, and `help`."
+    ),
 }
 
 
@@ -187,6 +218,7 @@ class ResearchMind(SoloMind):
         self.instruction_dir = agent.transcripts / "self-instructions"
         self._mode_history: list[str] = []
         self._next_mode: str | None = None
+        self._skip_cooldown: bool = False
         self._active_mode: str | None = None
         self._active_allowed_tools: set[str] | None = None
         self.instructions = ""
@@ -296,15 +328,22 @@ class ResearchMind(SoloMind):
                 extra_tools.append('commons(action="read"|"post", title, body, tags)')
             tlist = _tool_list(paused or set(), discord_available=self.read_discord is not None, allowed=allowed_tools)
             all_tools = "; ".join([p for p in (tlist, *extra_tools) if p])
-            body_intro = MODE_PROMPTS[mode] if mode in MODE_PROMPTS else (
-                WORKSHOP_PROMPT + (f'\nBlock mode: {mode}.' if mode else "")
+            body_intro = (
+                LITE_MODE_PROMPTS[mode] if (self.hab.model.lite and mode in LITE_MODE_PROMPTS)
+                else MODE_PROMPTS[mode] if mode in MODE_PROMPTS
+                else WORKSHOP_PROMPT + (f'\nBlock mode: {mode}.' if mode else "")
+            )
+            example_call = (
+                '{"name":"create","arguments":{"concept":"conciseness","more":"You answer in one crisp sentence.","less":"You ramble with filler."}}'
+                if self.hab.model.lite
+                else '{"name":"help","arguments":{"tool":"create"}}'
             )
             return (
                 f"You are {self.agent.name}, running locally as {self.agent.model_name(self.hab.model.name)}. "
                 f"Peers in nearby rooms: {peers}.\n"
                 f"{body_intro}\n"
                 f"Tools: {all_tools}.\n"
-                'Write one JSON call on its own line, e.g. {"name":"help","arguments":{"tool":"create"}}.'
+                f"Write one JSON call on its own line, e.g. {example_call}."
                 + commons_notice
                 + (f"\n{notice}" if notice else "")
                 + (f"\n\nThe following was written by you in a previous session:\n{self.instructions}" if self.instructions else "")
@@ -418,11 +457,12 @@ class ResearchMind(SoloMind):
                       else f"Updated self_instructions ({len(new_text)} chars).")
 
     def _choose_block_mode(self) -> str:
-        default = BLOCK_MODES[len(self._mode_history) % len(BLOCK_MODES)]
-        chosen = self._next_mode or default
+        modes = LITE_MODES if self.hab.model.lite else BLOCK_MODES
+        default = modes[len(self._mode_history) % len(modes)]
+        chosen = self._next_mode if self._next_mode in modes else default
         self._next_mode = None
         if len(self._mode_history) >= 2 and self._mode_history[-1] == self._mode_history[-2] == chosen:
-            chosen = BLOCK_MODES[(BLOCK_MODES.index(chosen) + 1) % len(BLOCK_MODES)]
+            chosen = modes[(modes.index(chosen) + 1) % len(modes)]
         self._mode_history.append(chosen)
         return chosen
 
@@ -453,6 +493,8 @@ class ResearchMind(SoloMind):
                 else:
                     self._next_mode = next_mode
                     msg += f" (Next block mode set to {next_mode!r}.)"
+                if self._next_mode != self._active_mode:
+                    self._skip_cooldown = True
             return ok, msg
         if name == "literature":
             if args.get("action") == "search":
@@ -471,8 +513,13 @@ class ResearchMind(SoloMind):
         if name == "post":
             if self.post_discord is None:
                 return False, "Post is unavailable."
+            if self._active_mode in ("report", "consolidate") and limits.get("posts", 0) >= 1:
+                return False, "Only one room post is allowed per block; call rest() or commons()."
             content, target = post_tool.validate(args), post_tool.reply_target(args)
-            return self.post_discord(content, target) if target is not None else self.post_discord(content)
+            ok, msg = self.post_discord(content, target) if target is not None else self.post_discord(content)
+            if ok and self._active_mode in ("report", "consolidate"):
+                limits["posts"] = limits.get("posts", 0) + 1
+            return ok, msg
         if name == commons_tool.TOOL_NAME and self.hab.commons.enabled:
             return commons_tool.run(self.hab, self.agent, args)
         if name == commons_tool.BLOG_TOOL_NAME and self.hab.commons.enabled:
@@ -497,12 +544,9 @@ class ResearchMind(SoloMind):
 
     def _block_index(self) -> str:
         notes = lab.recap(self.hab.lab, self.agent.name, limit=3, read_only=True)
-        try:
-            trials = solo_bench.pending_trials(self.agent)
-        except (OSError, ValueError, KeyError):
-            log.warning("%s: pending bench index unavailable", self.agent.name, exc_info=True)
-            trials = []
-        pending = f"Pending bench trial: {trials[0]}. Use bench to read, assess, or skip it." if trials else ""
+        state_hdr = state_view.format_agent_state_header(
+            state_view.project_agent_state(self.agent, steer=getattr(self.session, "steer", None))
+        )
         if self.agent.memory_v2:
             ws_dir = self.agent.home / "workspaces"
             ws_count = sum(1 for p in ws_dir.rglob("*") if p.is_file()) if ws_dir.exists() else 0
@@ -516,19 +560,21 @@ class ResearchMind(SoloMind):
                 f"Recent trace_ids (for star): {tr_summary}"
             )
             ws = "Private Working State:\n" + memory.format_working_state(self.agent.home)
+            if self.hab.model.lite:
+                return "\n".join(item for item in (inv, state_hdr, ws) if item)
             nb = "Private Notebook Index:\n" + memory.format_notebook_index(self.agent.home)
             digest, unseen = feed.pending_digest(self.hab.root, self.agent.name, self.session.lab_delivered)
             if unseen:
                 self.session.lab_delivered.update(unseen)
-            return "\n".join(item for item in (inv, ws, nb, digest, pending) if item)
-        return "\n".join(item for item in (notes, pending) if item)
+            return "\n".join(item for item in (inv, state_hdr, ws, nb, digest) if item)
+        return "\n".join(item for item in (notes, state_hdr) if item)
 
-    def _history(self) -> list[dict]:
+    def _history(self, since: int = 0) -> list[dict]:
         # Keep the last 6 messages verbatim; prune noisy failed calls, recall
         # pagination, and bare private ticks from older turns to prevent TMI.
         raw = [
             {"role": item["role"], "content": item["content"]}
-            for item in self.session.messages[-96:]
+            for item in self.session.messages[since:][-96:]
             if not item["content"].startswith(("[status]", "[Your provisional working notes"))
         ]
         if len(raw) <= 6:
@@ -555,6 +601,7 @@ class ResearchMind(SoloMind):
 
     def quick_reply(self, author: str, content: str, recent_room: str = "") -> str:
         """Generate a short in-character reply without mutating the research session."""
+        from contextlib import nullcontext
         import re as _re
         import torch
         from habitat import training
@@ -574,9 +621,8 @@ class ResearchMind(SoloMind):
             if ws := memory.format_working_state(agent.home).strip():
                 parts.append("Current working state:\n" + ws[:600])
         parts.append(
-            "Reply directly to the user in character in 1 to 3 concise sentences. "
-            "Do not output JSON or tool calls. If they asked you to run or change an experiment, "
-            "let them know you've queued their request for your next research block."
+            "You are chatting in the room with a friend. Speak naturally in your own voice in 1 to 3 sentences "
+            "(no JSON or tool calls)."
         )
         user_msg = f"{author}: {content}"
         if recent_room:
@@ -607,8 +653,16 @@ class ResearchMind(SoloMind):
             if do_sample:
                 gen_kwargs["temperature"] = cfg.temperature
                 gen_kwargs["top_p"] = cfg.top_p
-            with torch.no_grad():
-                out = model.generate(**inputs, **gen_kwargs)
+            steer = self.session.steer if self.session is not None else None
+            if steer is not None:
+                steer.model = model
+            try:
+                ctx = steer._build_steering_context(inputs["input_ids"].shape[1]) if steer is not None else nullcontext()
+                with ctx, torch.no_grad():
+                    out = model.generate(**inputs, **gen_kwargs)
+            finally:
+                if steer is not None:
+                    steer.model = None
             reply = tok.decode(out[0][inputs["input_ids"].shape[1]:], skip_special_tokens=True)
         reply = _re.sub(r"<think>.*?</think>", "", reply, flags=_re.DOTALL).strip()
         return reply
@@ -634,13 +688,20 @@ class ResearchMind(SoloMind):
         restored = (s.messages[-1]["content"].removeprefix("[status] ")
                     if s.messages and s.messages[-1]["content"].startswith("[status] ") else "")
         s.wakes += 1
-        limits = {"comparisons": 0, "searches": 0}
+        limits = {"comparisons": 0, "searches": 0, "posts": 0}
         cfg = self.hab.model
         budget = min(cfg.context_tokens, cfg.mailbox_context_tokens) - cfg.max_new_tokens
         index = self._block_index()
-        mode = self._choose_block_mode() if self.agent.memory_v2 else None
-        allowed = MODE_TOOLS[mode] if mode else None
+        if self.hab.model.lite:
+            mode = self._choose_block_mode()
+            allowed = set(LITE_MODE_TOOLS[mode])
+            if mode in ("report", "consolidate"):
+                turns = min(turns, 4)
+        else:
+            mode = self._choose_block_mode() if self.agent.memory_v2 else None
+            allowed = MODE_TOOLS[mode] if mode else None
         self._active_mode = mode
+        self._skip_cooldown = False
         self._active_allowed_tools = allowed
         all_known = set(TOOL_EXAMPLES) | {"note", "star", "feed", "commons", "blog"}
         mode_blocked = (all_known - allowed) if allowed is not None else set()
@@ -653,6 +714,7 @@ class ResearchMind(SoloMind):
         last_rejections: dict[tuple[str, str], str] = {}
         sticky_paused: set[str] = set()
         paused: set[str] = set()
+        block_start = len(s.messages) if self.agent.memory_v2 else 0
         for step in range(turns):
             if stopping():
                 break
@@ -672,7 +734,7 @@ class ResearchMind(SoloMind):
                     "In plain text, name the question you were trying to answer and choose a different "
                     "way to make progress. You may think privately, use another tool, or rest."
                 )
-            history = self._history()
+            history = self._history(since=block_start)
             mentions, acknowledge = self.discord_mentions() if self.discord_mentions else ("", None)
             if mentions or step == 0 or not history or history[-1]["role"] == "assistant":
                 default_tick = f"[block {s.wakes} | turn {step + 1}/{turns} | private]" if self.agent.memory_v2 else "Continue your research."
@@ -687,10 +749,15 @@ class ResearchMind(SoloMind):
             if step == 0 and index:
                 history[-1] = {"role": "user", "content": history[-1]["content"] + "\n" + index}
             start = len(s.messages)
+            tools_list = list(SCHEMAS)
+            if self.hab.commons.enabled:
+                tools_list.append(commons_tool.SCHEMA)
+            if self.agent.memory_v2:
+                tools_list.extend([memory.SCHEMA, feed.SCHEMA, curation.SCHEMA])
             result = self._step(
                 [{"role": "system", "content": self._prompt("\n".join(notices), paused, commons_available=True, mode=mode, allowed_tools=allowed)},
                  *history],
-                tools=(SCHEMAS + [memory.SCHEMA, feed.SCHEMA, curation.SCHEMA] if self.agent.memory_v2 else SCHEMAS), prompt_budget=budget, blocked_tools=(paused | mode_blocked),
+                tools=tools_list, prompt_budget=budget, blocked_tools=(paused | mode_blocked),
                 steering_prompt=steering_prompt, render_tool_schemas=False,
             )
             outcomes = []
@@ -727,7 +794,12 @@ class ResearchMind(SoloMind):
                 except Exception:
                     log.exception("Research tool %s failed", call.name)
                     ok, message = False, "Tool failed. See the operator log."
-                outcomes.append({"name": call.name, "action": args.get("action"), "ok": ok})
+                outcomes.append({
+                    "name": call.name,
+                    "action": args.get("action"),
+                    "ok": ok,
+                    **({"error": message[:160]} if not ok and message else {}),
+                })
                 s.messages.append({"role": "tool", "content": json.dumps({
                     "name": call.name, "ok": ok, "message": message,
                 }, ensure_ascii=False)})

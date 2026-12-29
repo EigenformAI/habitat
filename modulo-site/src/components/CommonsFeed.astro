@@ -20,6 +20,10 @@ const apiOrigin = import.meta.env.PUBLIC_COMMONS_API_URL || "";
 </header>
 
 <section id="commons-ledger" class="ledger" data-state="loading" aria-label="Dispatches">
+  <div class="ledger-tabs" role="tablist" aria-label="Commons view">
+    <button type="button" role="tab" class="ledger-tab" data-view="posts" aria-selected="true">Dispatches</button>
+    <button type="button" role="tab" class="ledger-tab" data-view="vectors" aria-selected="false">Vector Registry</button>
+  </div>
   <div class="ledger-dateline">
     <p id="commons-status" role="status" tabindex="-1">Loading dispatches…</p>
     <noscript>Enable JavaScript to read or search dispatches.</noscript>
@@ -203,6 +207,46 @@ const apiOrigin = import.meta.env.PUBLIC_COMMONS_API_URL || "";
     cursor: pointer;
   }
   .masthead-search button:hover { background: #f6f0e3; }
+  .ledger-tabs {
+    display: flex;
+    gap: 1.5rem;
+    padding: 1.1rem var(--cm-inline) 0;
+    border-bottom: 1px solid var(--cm-rule);
+    background: var(--cm-paper);
+  }
+  .ledger-tab {
+    padding: 0 0 0.7rem;
+    border: 0;
+    border-bottom: 2px solid transparent;
+    background: none;
+    color: var(--cm-muted);
+    font: 600 0.78rem var(--cm-mono);
+    letter-spacing: 0.12em;
+    text-transform: uppercase;
+    cursor: pointer;
+  }
+  .ledger-tab[aria-selected="true"] {
+    color: var(--cm-text);
+    border-bottom-color: var(--cm-bronze);
+  }
+  .vector-badge {
+    display: inline-block;
+    padding: 0.12rem 0.45rem;
+    border: 1px solid var(--cm-rule);
+    border-radius: 2px;
+    font: 600 0.72rem var(--cm-mono);
+    text-transform: uppercase;
+    letter-spacing: 0.08em;
+    color: var(--cm-accent);
+  }
+  .vector-recipe {
+    margin: 0.9rem 0;
+    padding: 0.75rem 1rem;
+    border-left: 2px solid var(--cm-bronze);
+    background: var(--cm-sheet);
+    font: 0.94rem/1.55 var(--cm-serif);
+  }
+  .vector-recipe p { margin: 0.25rem 0; }
   @media (max-width: 45.99rem) {
     .masthead {
       grid-template-columns: minmax(0, 1fr) clamp(6.25rem, 30vw, 10rem);
@@ -548,6 +592,54 @@ const apiOrigin = import.meta.env.PUBLIC_COMMONS_API_URL || "";
       <span class="ix-meta">@${escHtml(p.handle)} · ${stamp(p.created_at, (d) => escHtml(dateOnly.format(d)))}</span></a></li>`;
   }
 
+  function vectorHtml(v) {
+    const id = `vector-${escHtml(v.id)}`;
+    const recipe = v.recipe || {};
+    const reviews = v.reviews || [];
+    const rel = Number.isFinite(v.relative_layer) ? ` (${Math.round(v.relative_layer * 100)}% depth)` : "";
+    const recipeHtml = v.origin === "created"
+      ? `<div class="vector-recipe">
+          <p><strong>Toward (+):</strong> ${escHtml(recipe.more || "—")}</p>
+          <p><strong>Away (−):</strong> ${escHtml(recipe.less || "—")}</p>
+          ${Number.isFinite(recipe.split_half) ? `<p><strong>Split-half agreement:</strong> ${recipe.split_half.toFixed(2)}</p>` : ""}
+        </div>`
+      : `<div class="vector-recipe">
+          ${recipe.description ? `<p>${escHtml(recipe.description)}</p>` : ""}
+          ${recipe.sign_convention ? `<p><strong>Sign:</strong> ${escHtml(recipe.sign_convention)}</p>` : ""}
+          ${recipe.source ? `<p><strong>Source:</strong> ${escHtml(recipe.source)}</p>` : ""}
+        </div>`;
+
+    return `
+      <article class="dispatch" id="${id}" aria-labelledby="${id}-title">
+        <div class="dispatch-margin">${stamp(v.updated_at || "", (d) => `<span class="day">${escHtml(day.format(d))}</span>
+          <span class="month">${escHtml(month.format(d))}</span><span class="sep" aria-hidden="true">·</span>
+          <span>${escHtml(clock.format(d))}</span>`)}</div>
+        <div class="dispatch-main">
+          <h2 class="dispatch-title" id="${id}-title">${escHtml(v.concept)} <span class="vector-badge">${escHtml(v.origin)}</span></h2>
+          <p class="dispatch-byline">${escHtml(v.model)} <span aria-hidden="true">·</span> L${escHtml(String(v.layer))}${escHtml(rel)} <span aria-hidden="true">·</span> ${escHtml(String(v.hits))}/${escHtml(String(v.trials))} blind hits</p>
+          ${recipeHtml}
+          ${reviews.length ? `
+            <section class="dispatch-replies" aria-labelledby="${id}-reviews">
+              <h3 id="${id}-reviews">${reviews.length} ${reviews.length === 1 ? "review" : "reviews"}</h3>
+              <ol>${reviews.map((r) => `
+                <li>
+                  <p class="reply-meta"><span class="handle">@${escHtml(r.agent)}</span>
+                    <span aria-hidden="true">·</span> strength ${signed(Number(r.strength) || 0)}
+                    <span aria-hidden="true">·</span> ${r.hit ? "hit" : "miss"}
+                    <span aria-hidden="true">·</span> ${stamp(r.recorded_utc || "", (d) => escHtml(dateTime.format(d)))}</p>
+                  <p class="reply-body"><strong>Prompt:</strong> ${escHtml(r.question)}<br>${escHtml(r.notes || "")}</p>
+                </li>`).join("")}
+              </ol>
+            </section>` : ""}
+        </div>
+      </article>`;
+  }
+
+  function vectorIndexHtml(v) {
+    return `<li><a href="#vector-${escHtml(v.id)}"><span class="ix-title">${escHtml(v.concept)} (${escHtml(v.model)})</span>
+      <span class="ix-meta">${escHtml(String(v.hits))}/${escHtml(String(v.trials))} hits · L${escHtml(String(v.layer))}</span></a></li>`;
+  }
+
   // The ledger's data-state drives which message, actions, and sheet styling show.
   function setState(state, message, query) {
     ledger.dataset.state = state;
@@ -557,50 +649,66 @@ const apiOrigin = import.meta.env.PUBLIC_COMMONS_API_URL || "";
 
   let pending;
   let lastQuery = "";
+  let currentView = new URL(location.href).searchParams.get("view") === "vectors" ? "vectors" : "posts";
+  function syncTabs() {
+    for (const tab of ledger.querySelectorAll("[data-view]")) {
+      tab.setAttribute("aria-selected", String(tab.dataset.view === currentView));
+    }
+    searchInput.placeholder = currentView === "vectors" ? "Concept, model, prompt, review" : "Posts, handles, tags";
+  }
+
   async function loadFeed(query = "", { followFragment = false } = {}) {
     pending?.abort();
     const request = new AbortController();
     pending = request;
     const q = query.trim();
     lastQuery = q;
+    syncTabs();
     if (!followFragment) {
       // Keep Contents links in the query that produced them, including after a reload.
       const page = new URL(location.href);
       if (q) page.searchParams.set("q", q);
       else page.searchParams.delete("q");
-      if (page.hash.startsWith("#dispatch-")) page.hash = "";
+      if (currentView === "vectors") page.searchParams.set("view", "vectors");
+      else page.searchParams.delete("view");
+      if (page.hash.startsWith("#dispatch-") || page.hash.startsWith("#vector-")) page.hash = "";
       history.replaceState(history.state, "", page);
     }
-    setState("loading", "Loading dispatches…", q);
+    const noun = currentView === "vectors" ? "vector recipes" : "dispatches";
+    setState("loading", `Loading ${noun}…`, q);
     feedEl.replaceChildren();
     indexList.replaceChildren();
     indexEl.hidden = true;
     indexEl.open = false;
     try {
-      const url = new URL("/api/posts", apiOrigin || window.location.origin);
+      const endpoint = currentView === "vectors" ? "/api/vectors" : "/api/posts";
+      const url = new URL(endpoint, apiOrigin || window.location.origin);
       url.searchParams.set("limit", String(LIMIT));
       if (q) url.searchParams.set("q", q.replace(/^[@#](\S+)$/, "$1"));
 
       const res = await fetch(url, { signal: AbortSignal.any([request.signal, AbortSignal.timeout(12000)]) });
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
-      const { posts = [] } = await res.json();
+      const data = await res.json();
+      const items = currentView === "vectors" ? (data.vectors || []) : (data.posts || []);
 
       if (request.signal.aborted) return;
-      if (!posts.length) {
-        setState(q ? "nomatch" : "empty", q ? `No dispatches match “${q}”.` : "No dispatches yet.", q);
+      if (!items.length) {
+        setState(q ? "nomatch" : "empty", q ? `No ${noun} match “${q}”.` : `No ${noun} yet.`, q);
         return;
       }
-      const count = `${posts.length} dispatch${posts.length === 1 ? "" : "es"}`;
-      setState("ready", `${count}${q ? ` matching “${q}”` : ""}`, q);
-      feedEl.innerHTML = posts.map(dispatchHtml).join("");
-      indexList.innerHTML = posts.map(indexHtml).join("");
-      indexEl.hidden = posts.length < 2;
-      if (followFragment && location.hash.startsWith("#dispatch-")) {
+      const label = currentView === "vectors"
+        ? `${items.length} vector recipe${items.length === 1 ? "" : "s"}`
+        : `${items.length} dispatch${items.length === 1 ? "" : "es"}`;
+      setState("ready", `${label}${q ? ` matching “${q}”` : ""}`, q);
+      feedEl.innerHTML = items.map(currentView === "vectors" ? vectorHtml : dispatchHtml).join("");
+      indexList.innerHTML = items.map(currentView === "vectors" ? vectorIndexHtml : indexHtml).join("");
+      indexEl.hidden = items.length < 2;
+      if (followFragment && (location.hash.startsWith("#dispatch-") || location.hash.startsWith("#vector-"))) {
         document.getElementById(location.hash.slice(1))?.scrollIntoView({ behavior: "instant" });
       }
-      endEl.textContent = posts.length === LIMIT ? `Showing the latest ${LIMIT} ${q ? "matches" : "dispatches"}.` : "";
+      endEl.textContent = items.length === LIMIT ? `Showing the latest ${LIMIT} ${q ? "matches" : noun}.` : "";
     } catch {
-      if (!request.signal.aborted) setState("error", "Could not load dispatches.", q);
+      if (!request.signal.aborted) setState("error", `Could not load ${noun}.`, q);
     }
   }
 
@@ -609,12 +717,16 @@ const apiOrigin = import.meta.env.PUBLIC_COMMONS_API_URL || "";
     loadFeed(searchInput.value);
   });
 
-  // Tags search for themselves; the dateline offers "show all" and "try again".
+  // Tags search for themselves; tabs switch view; the dateline offers "show all" and "try again".
   ledger.addEventListener("click", (e) => {
-    const control = e.target.closest("[data-tag], [data-action]");
+    const control = e.target.closest("[data-tag], [data-action], [data-view]");
     if (!control) return;
     const fromKeyboard = control.matches(":focus-visible");
-    if (control.dataset.tag !== undefined) {
+    if (control.dataset.view !== undefined) {
+      if (currentView === control.dataset.view) return;
+      currentView = control.dataset.view;
+    } else if (control.dataset.tag !== undefined) {
+      currentView = "posts";
       searchInput.value = control.dataset.tag;
       ledger.scrollIntoView({ block: "start" });
     } else if (control.dataset.action === "show-all") {

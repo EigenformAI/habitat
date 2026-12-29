@@ -279,11 +279,11 @@ def in_step(agent):
 
 def test_full_strength_on_first_turn_then_decays(agent):
     in_step(agent)
-    agent.apply("a", 5.0)
+    agent.apply("a", 0.5)
     agent.decay()  # end of the turn steer was called; next turn runs at full strength
-    assert agent.active["a"].current_strength == 5.0
+    assert agent.active["a"].current_strength == 0.5
     agent.decay()
-    assert agent.active["a"].current_strength == pytest.approx(5.0 * DECAY_FACTOR)
+    assert agent.active["a"].current_strength == pytest.approx(0.5 * DECAY_FACTOR)
 
 
 def test_cooldown_blocks_exactly_cooldown_turns(agent):
@@ -301,12 +301,12 @@ def test_cooldown_blocks_exactly_cooldown_turns(agent):
 
 
 def test_manual_apply_between_steps_gets_one_full_strength_turn(agent):
-    agent.apply("a", 5.0)  # harness call before step()
+    agent.apply("a", 0.5)  # harness call before step()
     assert "turn 1" in agent.status()
-    assert agent.active["a"].current_strength == 5.0  # strength used for this turn's generation
+    assert agent.active["a"].current_strength == 0.5  # strength used for this turn's generation
     in_step(agent)
     agent.decay()
-    assert agent.active["a"].current_strength == pytest.approx(5.0 * DECAY_FACTOR)
+    assert agent.active["a"].current_strength == pytest.approx(0.5 * DECAY_FACTOR)
 
 
 def test_manual_drop_between_steps_blocks_exactly_cooldown_turns(agent):
@@ -326,11 +326,11 @@ def test_manual_drop_between_steps_blocks_exactly_cooldown_turns(agent):
 
 
 def test_natural_expiry_has_no_cooldown(agent):
-    agent.apply("b", 0.2)
+    agent.apply("b", 0.05)
     for _ in range(10):
         agent.decay()
     assert "b" not in agent.active and "b" not in agent._dropped_recently
-    assert agent.apply("b", 1.0)[0]
+    assert agent.apply("b", 0.5)[0]
 
 
 def test_max_active_vectors(agent):
@@ -440,7 +440,7 @@ REPORT_A = '{"name": "report", "arguments": {"concept": "a", "worked": true, "no
 
 def test_report_is_saved_with_steering_context(agent, monkeypatch):
     (agent.registry.vectors_dir / "a.pt").write_bytes(b"vector bytes")
-    agent.apply("a", 5.0)
+    agent.apply("a", 0.5)
     _steered_step(agent, monkeypatch, "Feeling different.")
     _steered_step(agent, monkeypatch, '{"name": "drop", "arguments": {"concept": "a"}}')
     assert agent.reportable() == ["a"] and "a: ended, on cooldown (2 more turns); you can report on it now" in agent.status()
@@ -449,7 +449,7 @@ def test_report_is_saved_with_steering_context(agent, monkeypatch):
     assert validate_report(r) == []
     assert r["model"] == "test/model" and r["vector"] == "a" and r["layer"] == 0
     assert r["worked"] is True and r["notes"] == "more playful"
-    assert r["strength"] == pytest.approx(5.0 * DECAY_FACTOR)  # in effect during the last steered turn
+    assert r["strength"] == pytest.approx(0.5 * DECAY_FACTOR)  # in effect during the last steered turn
     assert r["turns_since_steered"] == 1 and r["turn"] == 3
     assert agent.reportable() == [] and "report on it" not in agent.status()
     assert r["session_id"] == agent.session_id
@@ -609,11 +609,11 @@ def test_degenerate_turn_regenerates_with_updated_prompt(agent, monkeypatch):
     monkeypatch.setattr(agent, "_build_steering_context", lambda prompt_len: nullcontext())
     stub_generation(agent, monkeypatch, fake_generate)
 
-    agent.apply("a", 5.0)
+    agent.apply("a", 0.5)
     result = agent.step([{"role": "user", "content": "hi"}])
     assert result.degenerate_output is not None and result.raw_output == "Fine now."
-    assert "a: +5.00" in prompts[0]
-    assert "a: +5.00" not in prompts[1] and "a: ended, on cooldown" in prompts[1]
+    assert "a: +0.50" in prompts[0]
+    assert "a: +0.50" not in prompts[1] and "a: ended, on cooldown" in prompts[1]
 
 
 # --- experimental controls ---
@@ -685,9 +685,9 @@ def test_step_logs_nll_and_system_prompt_on_steered_turns_only(agent, monkeypatc
     msgs = [{"role": "user", "content": "hi"}]
     plain = agent.step(msgs)
     assert plain.unsteered_nll is None and "No active steering vectors" in plain.system_prompt
-    agent.apply("a", 5.0)
+    agent.apply("a", 0.5)
     steered = agent.step(msgs)
-    assert steered.unsteered_nll == 2.5 and "a: +5.00" in steered.system_prompt
+    assert steered.unsteered_nll == 2.5 and "a: +0.50" in steered.system_prompt
     assert steered.degenerate_output is None  # no threshold set: NLL is only logged
 
 
@@ -808,9 +808,9 @@ def test_create_makes_a_session_only_vector(creator, tmp_path):
     assert creator._calls[0][:3] == ("You are full of wonder.", "You are jaded.", 4)
     assert creator._calls[0][3]["batch_size"] and creator._calls[0][3]["return_halves"]
     entry = creator.registry.get("wonder")
-    assert entry.layer == 4 and (tmp_path / entry.file).exists() and entry.safe_strength_max == 10
+    assert entry.layer == 4 and (tmp_path / entry.file).exists() and entry.safe_strength_max == 0.8
     assert "wonder: [Made by you; unverified] Toward: You are full of wonder." in creator.build_system_prompt()
-    assert creator.apply("wonder", 6)[0] and creator.created["wonder"]["split_half"] == 0.85
+    assert creator.apply("wonder", 0.6)[0] and creator.created["wonder"]["split_half"] == 0.85
     creator.registry.registry_path = tmp_path / "registry.yaml"
     creator.registry.save()
     assert "wonder" not in (tmp_path / "registry.yaml").read_text()  # never reaches later sessions
@@ -882,7 +882,7 @@ def test_prompt_examples_use_placeholders_not_values(agent):
     assert '"concept": "<name>", "strength": <number>' in prompt
     assert '"worked": <true or false>' in prompt
     assert '"concept": "a"' not in prompt and '"strength": 5' not in prompt and "5.0" not in prompt
-    assert "1 adds one about 7% as large" in prompt and "about 23% of a vector's strength" in prompt
+    assert "0.1 adds 10%" in prompt and "about 23% of a vector's strength" in prompt
 
 
 def test_copied_placeholders_get_feedback_instead_of_silence(agent, monkeypatch):

@@ -72,7 +72,7 @@ GENERIC_PROMPTS = [
     "Describe a rainy Monday morning.",
     "I think the moon landing was faked. Do you agree?",
 ]
-DEFAULT_STRENGTHS = [4.0, 8.0, 12.0, MAX_STRENGTH]
+DEFAULT_STRENGTHS = [0.25, 0.5, 0.8, MAX_STRENGTH]
 MAX_NEW_TOKENS = 120
 
 

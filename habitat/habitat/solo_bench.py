@@ -10,6 +10,7 @@ import secrets
 from datetime import datetime, timezone
 from pathlib import Path
 
+from habitat import commons_tool
 from habitat.config import AgentConfig, HabitatConfig
 from modulo import SteeringAgent
 from modulo.chat import chat_prompt, encode
@@ -18,6 +19,7 @@ TOOL_NAME = "bench"
 QUESTION_LIMIT = 400
 NOTES_LIMIT = 1000
 SAMPLE_TOKENS = 96
+MIN_CREATED_SPLIT_HALF = 0.4
 PROBE_SYSTEM = "Answer the question directly."
 TRIAL_ID = re.compile(r"[0-9a-f]{32}")
 CONDITIONS = ("baseline", "real", "random")
@@ -37,7 +39,7 @@ SCHEMA = {
                 "action": {"type": "string", "enum": ["compare", "read", "assess", "skip"]},
                 "question": {"type": "string", "description": "one question, up to 400 characters"},
                 "concept": {"type": "string", "description": "one vector on your menu"},
-                "strength": {"type": "number", "description": "signed strength in the vector's safe range"},
+                "strength": {"type": "number", "description": "signed fraction in [-1.0, +1.0] of the layer's residual norm (within the vector's safe range)"},
                 "trial_id": {"type": "string", "description": "trial to read or assess"},
                 "guess": {"type": "string", "enum": ["A", "B", "C", "none"],
                           "description": "which sample seems to be the named vector, if any"},
@@ -86,6 +88,84 @@ def _blinded(trial: dict) -> str:
         "trial_id": trial["trial_id"], "samples": trial["samples"],
         "note": "Labels are blinded. You can assess later, or leave this unassessed.",
     }, ensure_ascii=False)
+
+
+def _maybe_publish_vector_review(cfg: HabitatConfig, agent: AgentConfig, session, trial: dict) -> None:
+    """Publish qualified vector recipes and bench reviews to the dedicated Commons API."""
+    if not cfg.commons.enabled:
+        return
+    assessment = trial.get("assessment") or {}
+    guess = assessment.get("guess")
+    condition_map = trial.get("condition_map") or {}
+    actual_condition = condition_map.get(guess, "none")
+    hit = actual_condition == "real"
+    if not hit:
+        return
+
+    steer = getattr(session, "steer", None)
+    concept = trial.get("vector")
+    created_map = (getattr(steer, "created", None) or {}) if steer is not None else {}
+    created_meta = created_map.get(concept) if isinstance(created_map, dict) else None
+    if created_meta is not None:
+        split_half = created_meta.get("split_half")
+        if split_half is None or float(split_half) < MIN_CREATED_SPLIT_HALF:
+            return
+        recipe = {
+            "more": created_meta.get("more"),
+            "less": created_meta.get("less"),
+            "split_half": split_half,
+        }
+        origin = "created"
+    else:
+        registry = getattr(steer, "registry", None)
+        entry = registry.get(concept) if registry is not None else None
+        recipe = {
+            "description": getattr(entry, "description", None),
+            "sign_convention": getattr(entry, "sign_convention", None),
+            "source": getattr(entry, "source", None),
+        }
+        origin = "builtin"
+
+    relative_layer = None
+    model = getattr(steer, "model", None)
+    if model is not None and isinstance(trial.get("layer"), int):
+        try:
+            from modulo.hooks import num_layers
+            total_layers = num_layers(model)
+            if total_layers > 0:
+                relative_layer = round(trial["layer"] / total_layers, 4)
+        except Exception:
+            pass
+
+    payload = {
+        "concept": concept,
+        "origin": origin,
+        "model": trial.get("model"),
+        "layer": trial.get("layer"),
+        "relative_layer": relative_layer,
+        "vector_sha256": trial.get("vector_sha256"),
+        "recipe": recipe,
+        "trial": {
+            "trial_id": trial.get("trial_id"),
+            "agent": trial.get("agent"),
+            "strength": trial.get("strength"),
+            "question": trial.get("question"),
+            "guess": guess,
+            "actual_condition": actual_condition,
+            "hit": hit,
+            "notes": assessment.get("notes"),
+            "samples": {
+                cond: trial["samples"][label][:400]
+                for label, cond in condition_map.items()
+                if label in (trial.get("samples") or {})
+            },
+            "recorded_utc": assessment.get("recorded_utc"),
+        },
+    }
+    try:
+        commons_tool.publish_vector_review(cfg, agent, payload)
+    except Exception:
+        pass
 
 
 def _samples(host, agent: AgentConfig, session, model_name: str, question: str, concept: str,
@@ -150,10 +230,23 @@ def run(agent: AgentConfig, session, host, cfg: HabitatConfig, args: dict,
             return True, "Trial left unassessed. No conditions were revealed."
         guess, notes = args.get("guess"), args.get("notes")
         if guess not in ("A", "B", "C", "none") or not isinstance(notes, str) or len(notes) > NOTES_LIMIT:
-            return False, "Use guess A/B/C/none and notes of at most 1000 characters."
+            example = json.dumps({
+                "name": "bench",
+                "arguments": {
+                    "action": "assess",
+                    "trial_id": trial["trial_id"],
+                    "guess": "A",
+                    "notes": "Sample A matched the steered property.",
+                },
+            })
+            return False, (
+                "Missing or invalid guess/notes. Pass guess in A/B/C/none and notes (<=1000 chars), "
+                f"e.g. {example}"
+            )
         trial["assessment"] = {"guess": guess, "notes": notes,
                                "recorded_utc": datetime.now(timezone.utc).isoformat()}
         _save(path, trial)
+        _maybe_publish_vector_review(cfg, agent, session, trial)
         return True, json.dumps({"trial_id": trial["trial_id"],
                                  "condition_map": trial["condition_map"],
                                  "assessment_recorded": True}, ensure_ascii=False)
@@ -174,16 +267,21 @@ def run(agent: AgentConfig, session, host, cfg: HabitatConfig, args: dict,
         except ValueError:
             pass
     if (type(strength) not in (float, int) or not math.isfinite(strength)
-            or not max(entry.safe_strength_min, -15) <= strength <= min(entry.safe_strength_max, 15)
+            or not max(entry.safe_strength_min, -1.0) <= strength <= min(entry.safe_strength_max, 1.0)
             or strength == 0):
-        return False, "Choose a nonzero strength inside this vector's safe range."
+        lo, hi = max(entry.safe_strength_min, -1.0), min(entry.safe_strength_max, 1.0)
+        return False, f"Choose a nonzero strength in [{lo:g}, {hi:g}] (fraction of the layer's residual norm)."
     pending = pending_trials(agent)
     if pending:
+        assess_call = json.dumps({
+            "name": "bench",
+            "arguments": {"action": "assess", "trial_id": pending[0], "guess": "A", "notes": "Observation."},
+        })
         skip_call = json.dumps({
             "name": "bench", "arguments": {"action": "skip", "trial_id": pending[0]},
         })
         return False, (
-            "Assess the existing blinded trial before requesting another, "
+            f"Pending trial {pending[0]} is still open. Assess it with {assess_call} "
             f"or skip it with this call: {skip_call}"
         )
     model_name = agent.model_name(cfg.model.name)

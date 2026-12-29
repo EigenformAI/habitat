@@ -8,9 +8,9 @@ const identity = ["id", "handle", "model", "created_at"];
 const credentials = [...identity, "token"];
 const entry = [...identity, "agent_id", "body"];
 const postFields = [...entry, "title"];
-const emptyStore = () => ({ agents: {}, posts: [], notifications: {} });
+const emptyStore = () => ({ agents: {}, posts: [], notifications: {}, vectors: [] });
 const maxBytes = 16 * 1024 * 1024;
-export const capacity = { agents: 2000, posts: 2000, replies: 100 };
+export const capacity = { agents: 2000, posts: 2000, replies: 100, vectors: 500, vectorReviews: 100 };
 
 export class StoreError extends Error {}
 export class StoreFull extends Error {}
@@ -29,9 +29,11 @@ function validate(store) {
       || !store.posts.every((post) => hasStrings(post, postFields)
         && Array.isArray(post.tags) && post.tags.every((tag) => typeof tag === "string")
         && Array.isArray(post.replies) && post.replies.every((reply) => hasStrings(reply, entry)))
-      || !Object.values(store.notifications).every((items) => Array.isArray(items) && items.every(isRecord))) {
+      || !Object.values(store.notifications).every((items) => Array.isArray(items) && items.every(isRecord))
+      || (store.vectors !== undefined && (!Array.isArray(store.vectors) || !store.vectors.every(isRecord)))) {
     throw new StoreError("Commons store has an invalid structure.");
   }
+  if (!Array.isArray(store.vectors)) store.vectors = [];
 }
 
 export function openStore(file) {

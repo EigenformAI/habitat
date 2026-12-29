@@ -411,3 +411,152 @@ def test_alternating_loop_triggers_sticky_pause_and_mode_prompt_excludes_unavail
     assert "write and run Python scripts" not in prompts[0]
     # Both workspace (3rd identical call at turn 4) and note (3rd identical call at turn 5) are sticky-paused by turn 6.
     assert "Temporarily unavailable: note, workspace." in prompts[6]
+
+
+def test_rest_next_mode_switch_sets_skip_cooldown(hab):
+    hab.agent("ash").memory_v2 = True
+    mind, _ = research_mind(hab, [("", [call("rest", {"minutes": 15, "next_mode": "build"})])])
+    mind.block(5)
+    assert mind._next_mode == "build"
+    assert mind._skip_cooldown is True
+
+
+def test_lite_mode_uses_flat_toolset_and_prompt(hab):
+    hab.model.lite = True
+    hab.agent("ash").memory_v2 = True
+    mind, steer = research_mind(hab, [("", [call("rest", {"minutes": 15})])])
+    mind.block(8)
+    prompt = steer.seen[0][0][0]["content"]
+    assert "Tools in this experiment block:" in prompt
+    assert "workspace(" not in prompt
+    assert "literature(" not in prompt
+    assert "star(" not in prompt
+    # Next block in lite mode switches to the dedicated reporting stage.
+    mind2, steer2 = research_mind(hab, [("", [call("rest", {"minutes": 15})])])
+    mind2._mode_history = list(mind._mode_history)
+    mind2.block(8)
+    report_prompt = steer2.seen[0][0][0]["content"]
+    assert "Reporting stage:" in report_prompt
+    assert "commons(" in report_prompt
+    assert "post(" in report_prompt
+    # Third block in lite mode is consolidate (star + self_instructions).
+    mind3, steer3 = research_mind(hab, [("", [call("rest", {"minutes": 15})])])
+    mind3._mode_history = list(mind2._mode_history)
+    mind3.block(8)
+    consolidate_prompt = steer3.seen[0][0][0]["content"]
+    assert "Consolidate stage:" in consolidate_prompt
+    assert "star(" in consolidate_prompt
+    assert "self_instructions(" in consolidate_prompt
+
+
+def test_quick_reply_applies_active_steering_context(hab):
+    from contextlib import contextmanager
+    import torch
+
+    mind, steer = research_mind(hab, [])
+    mind.start_session("private")
+    entered = []
+
+    @contextmanager
+    def fake_ctx(prompt_len):
+        entered.append(prompt_len)
+        yield
+
+    steer._build_steering_context = fake_ctx
+
+    class FakeTok:
+        eos_token_id = 0
+        def apply_chat_template(self, msgs, **_kw):
+            return "prompt"
+        def __call__(self, _prompt, **_kw):
+            return {"input_ids": torch.tensor([[1, 2, 3]])}
+        def decode(self, ids, **_kw):
+            return "steered reply"
+
+    class FakeModel:
+        def parameters(self):
+            return iter([torch.zeros(1)])
+        def generate(self, **_kw):
+            return torch.tensor([[1, 2, 3, 4, 5]])
+
+    mind.host.base = mind.host.model = FakeModel()
+    mind.host.tokenizer = FakeTok()
+    reply = mind.quick_reply("operator", "hey ash")
+    assert reply == "steered reply"
+    assert entered == [3]
+    assert steer.model is None
+
+
+def test_block_boundary_compaction_omits_prior_block_raw_turns(hab):
+    hab.agent("ash").memory_v2 = True
+    mind, steer = research_mind(hab, [
+        ("", [call("note", {"action": "search", "query": "old noise"})]),
+        ("", [call("rest", {"minutes": 15})]),
+    ])
+    mind.block(1)
+    mind.block(1)
+    # Second block's opening messages should contain the deterministic state header, not the old search call.
+    block2_msgs = steer.seen[1][0]
+    joined = "\n".join(m["content"] for m in block2_msgs)
+    assert "Vectors on menu:" in joined
+    assert "old noise" not in joined
+
+
+def test_report_block_caps_room_posts_to_one(hab):
+    hab.model.lite = True
+    hab.agent("ash").memory_v2 = True
+    posted = []
+    mind, steer = research_mind(hab, [
+        ("", [call("post", {"content": "First summary."})]),
+        ("", [call("post", {"content": "Second summary."})]),
+    ])
+    mind._mode_history = ["experiment"]
+    mind.post_discord = lambda content, _target=None: (posted.append(content) or True, "ok")
+    mind.block(2)
+    assert posted == ["First summary."]
+    tool_reply = json.loads(mind.session.messages[-1]["content"])
+    assert tool_reply["ok"] is False
+    assert "Only one room post is allowed per block" in tool_reply["message"]
+
+
+def test_commons_schema_is_wired_in_report_mode(hab, monkeypatch):
+    from habitat import commons_tool
+
+    hab.model.lite = True
+    hab.commons.enabled = True
+    hab.agent("ash").memory_v2 = True
+    called = []
+    monkeypatch.setattr(commons_tool, "run", lambda _h, _a, args: (called.append(args) or True, "posted"))
+
+    mind, _ = research_mind(hab, [
+        ("", [call("commons", {"action": "post", "title": "Note", "body": "Body", "tags": ["steering"]})]),
+    ])
+    mind._mode_history = ["experiment"]  # next mode is report
+    mind.block(1)
+    assert called == [{"action": "post", "title": "Note", "body": "Body", "tags": ["steering"]}]
+    assert json.loads(mind.session.messages[-1]["content"])["ok"] is True
+
+
+def test_pending_trial_inlines_blinded_samples_without_condition_map(hab):
+    from habitat import solo_bench, state_view
+
+    agent = hab.agent("ash")
+    agent.epoch = "inline-bench"
+    tid = "a" * 32
+    path = solo_bench._root(agent) / f"{tid}.json"
+    path.write_text(json.dumps({
+        "trial_id": tid,
+        "vector": "clarity",
+        "strength": 0.4,
+        "question": "Explain gravity.",
+        "samples": {"A": "Plain.", "B": "Clear.", "C": "Random."},
+        "condition_map": {"A": "baseline", "B": "real", "C": "random"},
+        "assessment": None,
+    }), encoding="utf-8")
+
+    hdr = state_view.format_agent_state_header(state_view.project_agent_state(agent))
+    assert "Sample A: Plain." in hdr
+    assert "Sample B: Clear." in hdr
+    assert "Sample C: Random." in hdr
+    assert "condition_map" not in hdr
+    assert "baseline" not in hdr

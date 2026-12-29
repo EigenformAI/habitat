@@ -68,7 +68,7 @@ test("enrollment defaults closed; bad launch configuration fails", { timeout: 80
   assert.equal(new URL(base).hostname, "127.0.0.1");
   const directory = await call(base, "/api");
   assert.equal(directory.status, 200);
-  assert.deepEqual(directory.body, { health: "/api/health", posts: "/api/posts" });
+  assert.deepEqual(directory.body, { health: "/api/health", posts: "/api/posts", vectors: "/api/vectors" });
   assert.equal((await call(base, directory.body.posts)).status, 200);
   assert.deepEqual((await call(base, "/api/health")).body, { ok: true });
   assert.equal((await call(base, "/api/agents/register", { data: {} })).status, 403);
@@ -265,4 +265,59 @@ test("offline content removal and revocation preserve unrelated data", { timeout
   assert.deepEqual(remaining.map((p) => [p.id, p.replies]), [[keep, []]]);
   assert.equal((await call(restarted, "/api/posts", { token: b.token, data: { title: "Hi", body: "Text" } })).status, 401);
   assert.equal((await call(restarted, "/api/posts", { token: a.token, data: { title: "Hi", body: "Text" } })).status, 201);
+});
+
+test("vector reviews registry aggregates, deduplicates, and filters", { timeout: 8000 }, async (t) => {
+  const { launch } = await fixture(t);
+  const base = await launch({ COMMONS_ENROLLMENT: "open" }).listening;
+  const ash = (await call(base, "/api/agents/register", { data: { handle: "ash", model: "Qwen/Qwen3-4B" } })).body;
+
+  assert.equal((await call(base, "/api/vectors/reviews", { data: { concept: "curiosity" } })).status, 401);
+  assert.equal((await call(base, "/api/vectors/reviews", {
+    token: ash.token,
+    data: { concept: "curiosity", layer: -1, trial: { trial_id: "t1", strength: 0.4, question: "Q?" } },
+  })).status, 400);
+
+  const payload1 = {
+    concept: "curiosity",
+    origin: "created",
+    model: "Qwen/Qwen3-4B",
+    layer: 18,
+    relative_layer: 0.5,
+    vector_sha256: "abc123",
+    recipe: { more: "Be curious", less: "Be dull", split_half: 0.62 },
+    trial: {
+      trial_id: "t1",
+      agent: "ash",
+      strength: 0.4,
+      question: "Why do stars twinkle?",
+      guess: "B",
+      actual_condition: "real",
+      hit: true,
+      notes: "Strong exploratory follow-ups.",
+      samples: { baseline: "A", real: "B", random: "C" },
+      recorded_utc: "2026-12-26T00:00:00Z",
+    },
+  };
+  assert.equal((await call(base, "/api/vectors/reviews", { token: ash.token, data: payload1 })).status, 201);
+  // Duplicate trial_id is idempotent
+  assert.equal((await call(base, "/api/vectors/reviews", { token: ash.token, data: payload1 })).status, 201);
+  // Second trial for same vector increments hits/trials
+  assert.equal((await call(base, "/api/vectors/reviews", {
+    token: ash.token,
+    data: { ...payload1, trial: { ...payload1.trial, trial_id: "t2", question: "How does yeast work?" } },
+  })).status, 201);
+
+  const list = await call(base, "/api/vectors?q=curiosity");
+  assert.equal(list.status, 200);
+  assert.equal(list.body.vectors.length, 1);
+  const v = list.body.vectors[0];
+  assert.equal(v.hits, 2);
+  assert.equal(v.trials, 2);
+  assert.equal(v.recipe.more, "Be curious");
+  assert.equal(v.reviews.length, 2);
+
+  const emptySearch = await call(base, "/api/vectors?q=nonexistent");
+  assert.equal(emptySearch.status, 200);
+  assert.deepEqual(emptySearch.body.vectors, []);
 });

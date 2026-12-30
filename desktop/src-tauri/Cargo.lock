@@ -1320,6 +1320,7 @@ dependencies = [
 name = "habitat"
 version = "0.1.0"
 dependencies = [
+ "dunce",
  "process-wrap",
  "serde",
  "serde_json",

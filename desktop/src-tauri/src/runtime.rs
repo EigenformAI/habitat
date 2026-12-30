@@ -1,6 +1,7 @@
 use crate::windows;
 #[cfg(windows)]
 use ::windows::Win32::System::Threading::CREATE_NO_WINDOW;
+use dunce::simplified;
 use process_wrap::std::*;
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -251,10 +252,13 @@ impl Runtime {
     }
 
     fn command(&self, exe: &Path) -> Command {
-        let mut cmd = Command::new(exe);
-        cmd.current_dir(&self.data)
-            .env_clear()
-            .stderr(Stdio::null());
+        // Keep canonical paths for filesystem checks. Micromamba's config parser
+        // rejects the Windows verbatim prefix in CONDA_PKGS_DIRS.
+        let data = simplified(&self.data);
+        let prefix = simplified(&self.prefix);
+        let bundle = simplified(&self.bundle);
+        let mut cmd = Command::new(simplified(exe));
+        cmd.current_dir(data).env_clear().stderr(Stdio::null());
         for key in [
             "HOME",
             "USERPROFILE",
@@ -276,12 +280,12 @@ impl Runtime {
             }
         }
         let mut paths = vec![
-            self.prefix.join("bin"),
-            self.prefix.join("Library/bin"),
-            self.prefix.join("Library/usr/bin"),
-            self.prefix.join("Library/mingw-w64/bin"),
-            self.prefix.join("Scripts"),
-            self.prefix.clone(),
+            prefix.join("bin"),
+            prefix.join("Library/bin"),
+            prefix.join("Library/usr/bin"),
+            prefix.join("Library/mingw-w64/bin"),
+            prefix.join("Scripts"),
+            prefix.to_owned(),
         ];
         if let Some(win) = std::env::var_os("SystemRoot") {
             paths.push(PathBuf::from(win).join("System32"));
@@ -290,19 +294,19 @@ impl Runtime {
             paths.extend([PathBuf::from("/usr/bin"), PathBuf::from("/bin")]);
         }
         cmd.env("PATH", std::env::join_paths(paths).unwrap())
-            .env("MAMBA_ROOT_PREFIX", self.data.join("packages"))
-            .env("CONDA_PKGS_DIRS", self.data.join("packages/pkgs"))
-            .env("HF_HOME", self.data.join("hf"))
+            .env("MAMBA_ROOT_PREFIX", data.join("packages"))
+            .env("CONDA_PKGS_DIRS", data.join("packages").join("pkgs"))
+            .env("HF_HOME", data.join("hf"))
             .env("TOKENIZERS_PARALLELISM", "false")
             .env("HF_HUB_DISABLE_IMPLICIT_TOKEN", "1")
             .env("PYTHONUTF8", "1")
             .env("HF_HUB_DISABLE_TELEMETRY", "1")
-            .env("MODULO_VECTORS_DIR", self.data.join("vectors"))
+            .env("MODULO_VECTORS_DIR", data.join("vectors"))
             .env("PYTHONNOUSERSITE", "1")
             .env(
                 "PYTHONPATH",
                 std::env::join_paths(
-                    [".", "habitat", "modulo", "afterlife/src"].map(|p| self.bundle.join(p)),
+                    [".", "habitat", "modulo", "afterlife/src"].map(|p| bundle.join(p)),
                 )
                 .unwrap(),
             );
@@ -324,9 +328,9 @@ impl Runtime {
             let mut conda = self.command(&manager_path);
             conda
                 .args(["create", "--no-rc", "--no-pyc", "--yes", "--prefix"])
-                .arg(&self.prefix)
+                .arg(simplified(&self.prefix))
                 .arg("--file")
-                .arg(self.bundle.join(format!("{device}.conda")));
+                .arg(simplified(&self.bundle).join(format!("{device}.conda")));
             manager.install_step(conda,"Python installation failed. Check free space, the network and package integrity, then retry.")?;
             fs::write(linked, b"").map_err(|_| "Check runtime folder permissions.")?;
         }
@@ -343,7 +347,7 @@ impl Runtime {
             "--only-binary=:all:",
         ])
         .arg("--cache-dir")
-        .arg(self.data.join("wheels"));
+        .arg(simplified(&self.data).join("wheels"));
         if cfg!(target_os = "linux") || cfg!(windows) {
             let index = if device == "cuda" { "cu128" } else { "cpu" };
             pip.args([
@@ -351,7 +355,8 @@ impl Runtime {
                 &format!("https://download.pytorch.org/whl/{index}"),
             ]);
         }
-        pip.arg("-r").arg(self.bundle.join(format!("{device}.txt")));
+        pip.arg("-r")
+            .arg(simplified(&self.bundle).join(format!("{device}.txt")));
         manager.install_step(pip,"Inference packages failed to install. Check the network, free space and native wheel availability.")?;
         Ok(())
     }
@@ -390,7 +395,7 @@ impl Runtime {
         progress(app, json!({"stage":operation}));
         let mut cmd = self.command(&self.python());
         cmd.args(["-P", "-s", "-B", "-u"])
-            .arg(self.bundle.join("bridge.py"))
+            .arg(simplified(&self.bundle).join("bridge.py"))
             .args([operation, self.device.name()])
             .stdin(Stdio::piped())
             .stdout(Stdio::piped());
@@ -483,6 +488,28 @@ pub fn execute(app: &AppHandle, request: Request) -> Reply {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(windows)]
+    #[test]
+    fn micromamba_gets_ordinary_windows_cache_paths() {
+        let runtime = Runtime {
+            data: r"\\?\C:\Users\Jane Doe\Habitat".into(),
+            bundle: r"\\?\C:\Program Files\Habitat\resources".into(),
+            prefix: r"\\?\C:\Users\Jane Doe\Habitat\cpu-0123456789abcdef".into(),
+            device: Device::Cpu,
+        };
+        let cmd = runtime.command(&runtime.bundle.join("Library/bin/micromamba.exe"));
+        let env: std::collections::HashMap<_, _> = cmd.get_envs().collect();
+        let packages = Path::new(r"C:\Users\Jane Doe\Habitat\packages");
+        assert_eq!(
+            env[std::ffi::OsStr::new("MAMBA_ROOT_PREFIX")],
+            Some(packages.as_os_str())
+        );
+        assert_eq!(
+            env[std::ffi::OsStr::new("CONDA_PKGS_DIRS")],
+            Some(packages.join("pkgs").as_os_str())
+        );
+    }
 
     #[test]
     fn interrupted_repair_reuses_the_new_prefix_and_preserves_the_room() {

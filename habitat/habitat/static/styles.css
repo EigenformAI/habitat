@@ -653,3 +653,13 @@ details.marginalia summary {
   .cs-scene .cs-steam { animation: none; }
   .cs-scene { transition: none; }
 }
+
+#reply-progress, #dispatch-error {
+  padding: 7px 22px;
+  overflow-wrap: anywhere;
+  background: var(--panel);
+  border-top: 1px solid var(--rule);
+  max-height: 20vh;
+  overflow-y: auto;
+}
+#reply-progress button { margin-left: 8px; }

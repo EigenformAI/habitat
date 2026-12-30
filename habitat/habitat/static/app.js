@@ -82,6 +82,7 @@ function updatePill(view) {
 }
 
 function renderSnapshot(s, view) {
+  renderProgress(s.inference);
   const model = s.model && typeof s.model === "object" ? s.model : {};
   const cpuOnly = s.vram_gb === 0 || model.device_map === "cpu";
   modelLabel.textContent = `${model.name ?? "model not reported"} (${model.dtype ?? "?"})`;
@@ -227,16 +228,86 @@ async function wakeAgent(name) {
   await fetch("/api/wake/" + encodeURIComponent(name), { method: "POST" });
 }
 
+const progressLine = document.getElementById("reply-progress");
+const dispatchError = document.getElementById("dispatch-error");
+let pendingDispatch;
+
+function renderProgress(info) {
+  if (!info) return;
+  const parts = [];
+  const seconds = info.seconds + "s";
+  if (info.stage === "loading") parts.push("Loading model · " + seconds);
+  if (info.stage === "research") parts.push("Background research · " + seconds);
+  if (info.stage === "reply" && info.active) {
+    parts.push(info.active[0] + " is replying to #" + info.active[1] + " · " + seconds);
+  }
+  if (info.tokens) parts.push(info.tokens + " model steps");
+  for (const item of info.waiting.slice(0, 3)) {
+    parts.push("#" + item.id + " queued for " + item.name + " · " + item.seconds + "s");
+  }
+  if (info.waiting.length > 3) parts.push("+" + (info.waiting.length - 3) + " waiting");
+  progressLine.hidden = !parts.length && !info.failed.length;
+  const label = parts.join(" · ");
+  if (progressLine.dataset.label !== label) {
+    progressLine.dataset.label = label;
+    if (progressLine.firstChild?.nodeType === Node.TEXT_NODE) progressLine.firstChild.remove();
+    progressLine.prepend(document.createTextNode(label));
+  }
+  const keys = new Set(info.failed.map(f => f.id + "/" + f.name));
+  for (const b of progressLine.querySelectorAll("button")) {
+    if (!keys.delete(b.dataset.key)) b.remove();
+  }
+  for (const key of keys) {
+    const retry = document.createElement("button");
+    retry.type = "button";
+    retry.className = "ghost";
+    retry.dataset.key = key;
+    const [id, name] = key.split("/");
+    retry.textContent = name + " failed · Retry #" + id;
+    retry.onclick = async () => {
+      retry.disabled = true;
+      try {
+        const result = await fetch("/api/retry/" + id + "/" + encodeURIComponent(name), {method:"POST"});
+        if (!result.ok) throw Error();
+        dispatchError.hidden = true;
+      } catch {
+        dispatchError.textContent = "Retry failed. Check the connection and try again.";
+        dispatchError.hidden = false;
+      } finally {
+        retry.disabled = false;
+      }
+    };
+    progressLine.appendChild(retry);
+  }
+}
+
 form.addEventListener("submit", async (e) => {
   e.preventDefault();
   const content = input.value.trim();
-  if (!content) return;
-  input.value = "";
-  await fetch("/api/message", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ content }),
-  });
+  const submit = form.querySelector("button");
+  if (!content || submit.disabled) return;
+  if (pendingDispatch?.content !== content) {
+    const id = Array.from(crypto.getRandomValues(new Uint32Array(4)), v => v.toString(16).padStart(8,"0")).join("");
+    pendingDispatch = {content, client_id: id};
+  }
+  submit.disabled = true;
+  try {
+    const res = await fetch("/api/message", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(pendingDispatch),
+    });
+    if (!res.ok) throw Error();
+    appendMsg(await res.json());
+    if (input.value.trim() === content) input.value = "";
+    pendingDispatch = null;
+    dispatchError.hidden = true;
+  } catch {
+    dispatchError.textContent = "Delivery unconfirmed. Check the connection and dispatch again.";
+    dispatchError.hidden = false;
+  } finally {
+    submit.disabled = false;
+  }
 });
 
 function parse(e) {
@@ -267,10 +338,14 @@ function connect() {
     fetchSnapshot(store.gen);
   });
   es.addEventListener("error", () => {
+    progressLine.hidden = false;
+    progressLine.replaceChildren("Connection lost. Reconnecting to the room…");
+    delete progressLine.dataset.label;
     dispatch({ type: "error" });
     // A non-200 reply closes an EventSource for good; anything else retries on its own.
     if (es.readyState === EventSource.CLOSED) setTimeout(connect, 3000);
   });
+  es.addEventListener("progress", (e) => renderProgress(parse(e)));
   es.addEventListener("message", (e) => appendMsg(parse(e)));
   es.addEventListener("gpu", (e) => {
     const d = parse(e);

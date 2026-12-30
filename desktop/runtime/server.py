@@ -3,11 +3,10 @@ import asyncio
 import hmac
 import http.client
 import json
-import os
+import logging
 import socket
 import sys
 import threading
-import time
 
 import uvicorn
 from fastapi.responses import Response
@@ -69,6 +68,7 @@ def verify(port, cookie):
 
 
 async def run(cfg, send):
+    from habitat import web
     from habitat.web import WebHabitat, create_app
     from secrets import token_hex
     secret = token_hex(32)
@@ -84,12 +84,11 @@ async def run(cfg, send):
 
         def stop_on_disconnect():
             sys.stdin.readline()
-            try:
+            # Task.cancel() alone cannot cancel the broker's native generation thread.
+            habitat.stopping.set()
+            web.log.info("shutdown requested")
+            if not loop.is_closed():
                 loop.call_soon_threadsafe(setattr, server, "should_exit", True)
-            finally:
-                # A busy model worker can outlive ASGI shutdown and the native host.
-                time.sleep(8)
-                os._exit(1)
 
         threading.Thread(target=stop_on_disconnect, daemon=True).start()
         try:
@@ -100,20 +99,43 @@ async def run(cfg, send):
                 await asyncio.sleep(.05)
             await asyncio.to_thread(verify, port, session.cookie)
             send(port=port, secret=secret)
-            await asyncio.wait_for(session.connected.wait(), timeout=45)
+            ready = asyncio.create_task(session.connected.wait())
+            try:
+                done, _ = await asyncio.wait({task, ready}, timeout=45, return_when=asyncio.FIRST_COMPLETED)
+                if ready not in done or task.done():
+                    raise RuntimeError("Event stream did not open")
+            finally:
+                ready.cancel()
             send(connected=True)
-            while not task.done():
-                await asyncio.sleep(3)
+            while not task.done() and not habitat.stopping.is_set():
+                await asyncio.wait({task}, timeout=3)
+                if task.done() or habitat.stopping.is_set():
+                    break
                 await asyncio.to_thread(verify, port, session.cookie)
-                if habitat.last_error and not habitat.host.loaded:
+                if habitat.last_error and not habitat.host.loaded and not habitat.progress()["failed"]:
                     send(error="model")
                     break
                 send(heartbeat=True)
         finally:
+            habitat.stopping.set()
             server.should_exit = True
             await task
 
 
 def serve(cfg, send):
     # The private stdin pipe also closes if the host crashes.
-    asyncio.run(run(cfg, send))
+    # Keep only web timing events, never access logs, model output or request bodies.
+    from habitat import web
+    from logging.handlers import RotatingFileHandler
+    sink = RotatingFileHandler(cfg.root.parent / "inference.log", maxBytes=262144, backupCount=1)
+    sink.setFormatter(logging.Formatter("%(asctime)s %(message)s"))
+    markers = ("shutdown ", "inference stage=", "reply id=", "reply worker failed:", "wake failed:")
+    sink.addFilter(lambda record: isinstance(record.msg, str) and record.msg.startswith(markers))
+    web.log.addHandler(sink)
+    web.log.setLevel(logging.INFO)
+    try:
+        asyncio.run(run(cfg, send))
+        web.log.info("shutdown completed")
+    finally:
+        web.log.removeHandler(sink)
+        sink.close()

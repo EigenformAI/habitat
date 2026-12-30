@@ -71,25 +71,33 @@ impl ManagerState {
 
     pub(super) fn finish(&self) {
         if let Some(mut child) = self.child.lock().unwrap().take() {
-            drop(child.stdin().take());
-            let deadline = Instant::now() + Duration::from_secs(10);
+            // Installers have no control pipe. Terminate only their private group.
+            if child.stdin().take().is_none() {
+                let _ = child.kill();
+                let _ = child.wait();
+                return;
+            }
+            // Torch checkpoint mapping cannot observe cancellation until load returns.
+            // shortcut: allow 45 seconds until native loaders expose cancellation.
+            let deadline = Instant::now() + Duration::from_secs(45);
             while Instant::now() < deadline {
-                if let Ok(Some(_)) = child.try_wait() {
+                if let Ok(Some(status)) = child.try_wait() {
+                    eprintln!("Managed process exited. Success = {}", status.success());
                     return;
                 }
                 thread::sleep(Duration::from_millis(80));
             }
+            eprintln!("Managed process missed the shutdown deadline. Stopping its process group.");
             let _ = child.kill();
             let _ = child.wait();
         }
     }
 
-    fn spawn(&self, mut cmd: Command) -> Result<(), String> {
+    fn spawn(&self, cmd: Command) -> Result<(), String> {
         let mut slot = self.child.lock().unwrap();
         if self.exiting.load(Ordering::Acquire) || slot.is_some() {
             return Err("Habitat is already running or closing.".into());
         }
-        cmd.stderr(Stdio::null());
         let mut wrapped = CommandWrap::from(cmd);
         #[cfg(unix)]
         wrapped.wrap(ProcessGroup::leader());
@@ -101,6 +109,18 @@ impl ManagerState {
                 e.kind()
             )
         })?);
+        // Drain stderr without copying private paths, tool output or credentials.
+        if let Some(stderr) = slot.as_mut().and_then(|child| child.stderr().take()) {
+            thread::spawn(move || {
+                for line in BufReader::new(stderr).split(b'\n').map_while(Result::ok) {
+                    let message = String::from_utf8_lossy(&line);
+                    if message.contains("resource_tracker") || message.contains("leaked semaphore")
+                    {
+                        eprintln!("Managed runtime reported a resource_tracker warning.");
+                    }
+                }
+            });
+        }
         Ok(())
     }
 
@@ -228,7 +248,9 @@ impl Runtime {
 
     fn command(&self, exe: &Path) -> Command {
         let mut cmd = Command::new(exe);
-        cmd.current_dir(&self.data).env_clear();
+        cmd.current_dir(&self.data)
+            .env_clear()
+            .stderr(Stdio::null());
         for key in [
             "HOME",
             "USERPROFILE",
@@ -267,10 +289,11 @@ impl Runtime {
             .env("MAMBA_ROOT_PREFIX", self.data.join("packages"))
             .env("CONDA_PKGS_DIRS", self.data.join("packages/pkgs"))
             .env("HF_HOME", self.data.join("hf"))
-            .env("HF_HUB_DISABLE_TELEMETRY", "1")
+            .env("TOKENIZERS_PARALLELISM", "false")
             .env("HF_HUB_DISABLE_IMPLICIT_TOKEN", "1")
-            .env("MODULO_VECTORS_DIR", self.data.join("vectors"))
             .env("PYTHONUTF8", "1")
+            .env("HF_HUB_DISABLE_TELEMETRY", "1")
+            .env("MODULO_VECTORS_DIR", self.data.join("vectors"))
             .env("PYTHONNOUSERSITE", "1")
             .env(
                 "PYTHONPATH",
@@ -368,7 +391,7 @@ impl Runtime {
             .stdin(Stdio::piped())
             .stdout(Stdio::piped());
         if action == Action::Serve {
-            cmd.env("HF_HUB_OFFLINE", "1");
+            cmd.env("HF_HUB_OFFLINE", "1").stderr(Stdio::piped());
         }
         let manager = app.state::<ManagerState>();
         manager.spawn(cmd)?;

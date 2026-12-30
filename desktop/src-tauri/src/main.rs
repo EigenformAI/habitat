@@ -28,8 +28,29 @@ async fn operate(window: WebviewWindow, request: Request) -> Result<Value, Strin
 #[tauri::command]
 fn quit(window: WebviewWindow) -> Result<(), String> {
     windows::trusted(&window)?;
-    window.app_handle().exit(0);
+    shutdown(window.app_handle());
     Ok(())
+}
+
+fn shutdown(app: &AppHandle) {
+    use std::sync::atomic::Ordering;
+
+    if app
+        .state::<ManagerState>()
+        .exiting
+        .swap(true, Ordering::AcqRel)
+    {
+        return;
+    }
+    for window in app.webview_windows().values() {
+        let _ = window.set_title("Habitat · Closing the local room…");
+    }
+    // Keep the event loop responsive while the worker releases model resources.
+    let handle = app.clone();
+    std::thread::spawn(move || {
+        handle.state::<ManagerState>().finish();
+        handle.exit(0);
+    });
 }
 
 fn focus(app: &AppHandle) {
@@ -54,17 +75,21 @@ fn main() {
             Ok(())
         })
         .on_window_event(|window, event| {
-            if matches!(event, tauri::WindowEvent::CloseRequested { .. }) {
-                window.app_handle().exit(0);
+            if let tauri::WindowEvent::CloseRequested { api, .. } = event {
+                api.prevent_close();
+                shutdown(window.app_handle());
             }
         })
         .build(tauri::generate_context!())
         .expect("Habitat could not open its setup window")
         .run(|app, event| {
-            if matches!(
-                event,
-                tauri::RunEvent::ExitRequested { .. } | tauri::RunEvent::Exit
-            ) {
+            if let tauri::RunEvent::ExitRequested {
+                api, code: None, ..
+            } = event
+            {
+                api.prevent_exit();
+                shutdown(app);
+            } else if matches!(event, tauri::RunEvent::Exit) {
                 app.state::<ManagerState>().stop();
             }
         });

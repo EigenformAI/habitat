@@ -102,6 +102,11 @@ header {
   color: var(--copper-bright);
 }
 
+.brand img {
+  vertical-align: middle;
+  margin-right: 10px;
+}
+
 .model-badge {
   font-family: var(--mono);
   font-size: 11px;

@@ -39,10 +39,12 @@ impl Device {
 #[derive(Deserialize, PartialEq, Clone, Copy)]
 #[serde(rename_all = "lowercase")]
 enum Action {
+    Repair,
     Install,
     Inspect,
     Review,
     Create,
+    Restore,
     Serve,
 }
 
@@ -182,6 +184,16 @@ struct Runtime {
     device: Device,
 }
 
+fn active_prefix(base: &Path) -> PathBuf {
+    let mut prefix = base.to_owned();
+    let mut generation = 0;
+    while prefix.join(".retired").is_file() {
+        generation += 1;
+        prefix = base.with_extension(format!("repair-{generation}"));
+    }
+    prefix
+}
+
 impl Runtime {
     fn new(app: &AppHandle, device: Device) -> Result<Self, String> {
         let bundle = resources(app)?;
@@ -191,7 +203,7 @@ impl Runtime {
         if key.len() != 16 || !key.bytes().all(|b| b.is_ascii_hexdigit()) {
             return Err("Damaged recipe. Reinstall Habitat.".into());
         }
-        let prefix = data.join(format!("{}-{key}", device.name()));
+        let prefix = active_prefix(&data.join(format!("{}-{key}", device.name())));
         Ok(Self {
             data,
             bundle,
@@ -201,7 +213,9 @@ impl Runtime {
     }
 
     fn ready(&self) -> bool {
-        self.prefix.join(".verified").is_file() && self.python().is_file()
+        !self.prefix.is_symlink()
+            && self.prefix.join(".verified").is_file()
+            && self.python().is_file()
     }
 
     fn python(&self) -> PathBuf {
@@ -238,6 +252,8 @@ impl Runtime {
         let mut paths = vec![
             self.prefix.join("bin"),
             self.prefix.join("Library/bin"),
+            self.prefix.join("Library/usr/bin"),
+            self.prefix.join("Library/mingw-w64/bin"),
             self.prefix.join("Scripts"),
             self.prefix.clone(),
         ];
@@ -275,13 +291,18 @@ impl Runtime {
             "bin/micromamba"
         });
         progress(app, json!({"stage":"python"}));
-        let mut conda = self.command(&manager_path);
-        conda
-            .args(["create", "--no-rc", "--no-pyc", "--yes", "--prefix"])
-            .arg(&self.prefix)
-            .arg("--file")
-            .arg(self.bundle.join(format!("{device}.conda")));
-        manager.install_step(conda,"Python installation failed. Check free space, the network and package integrity, then retry.")?;
+        // Keep the verified Python transaction intact when an interrupted pip install resumes.
+        let linked = self.prefix.join(".python-ready");
+        if !linked.is_file() || !self.python().is_file() {
+            let mut conda = self.command(&manager_path);
+            conda
+                .args(["create", "--no-rc", "--no-pyc", "--yes", "--prefix"])
+                .arg(&self.prefix)
+                .arg("--file")
+                .arg(self.bundle.join(format!("{device}.conda")));
+            manager.install_step(conda,"Python installation failed. Check free space, the network and package integrity, then retry.")?;
+            fs::write(linked, b"").map_err(|_| "Check runtime folder permissions.")?;
+        }
         progress(app, json!({"stage":"dependencies"}));
         let mut pip = self.command(&self.python());
         pip.args([
@@ -308,18 +329,35 @@ impl Runtime {
         Ok(())
     }
 
-    fn run(&self, app: &AppHandle, request: Request) -> Reply {
+    fn run(mut self, app: &AppHandle, request: Request) -> Reply {
         let action = request.action;
-        if action == Action::Install && !self.ready() {
+        if action == Action::Repair {
+            if self.prefix.is_symlink() || !self.prefix.is_dir() {
+                return Err("Check the managed runtime folder before repairing.".into());
+            }
+            // Keep one rollback copy per recipe. An interrupted install retries the
+            // unverified replacement instead of allocating an unbounded chain.
+            if self.prefix.extension().is_some() {
+                return Err("This runtime already has a repair copy. Check storage and restore the previous runtime or reinstall from a backup.".into());
+            }
+            fs::write(self.prefix.join(".retired"), b"")
+                .map_err(|_| "Check write access to the managed runtime folder.")?;
+            self = Self::new(app, self.device)?;
+        }
+        if self.prefix.is_symlink() {
+            return Err("Choose the original managed runtime folder before continuing.".into());
+        }
+        if matches!(action, Action::Install | Action::Repair) && !self.ready() {
             self.install(app)?;
         }
         if !self.python().is_file() {
             return Err("Install this runtime first.".into());
         }
         let operation = match action {
-            Action::Install | Action::Inspect => "inspect",
+            Action::Install | Action::Repair | Action::Inspect => "inspect",
             Action::Review => "review",
             Action::Create => "create",
+            Action::Restore => "restore",
             Action::Serve => "serve",
         };
         progress(app, json!({"stage":operation}));
@@ -355,7 +393,7 @@ impl Runtime {
                 }
             }
         });
-        let limit = if action == Action::Create {
+        let limit = if matches!(action, Action::Create | Action::Restore) {
             INSTALL
         } else {
             PROBE
@@ -413,4 +451,26 @@ pub fn execute(app: &AppHandle, request: Request) -> Reply {
         manager.busy.store(false, Ordering::Release);
     }
     result
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn interrupted_repair_reuses_the_new_prefix_and_preserves_the_room() {
+        let root = std::env::temp_dir().join(format!("habitat-repair-{}", std::process::id()));
+        fs::create_dir(&root).unwrap();
+        let prefix = root.join("cpu-0123456789abcdef");
+        fs::create_dir(&prefix).unwrap();
+        fs::write(root.join("room"), "kept").unwrap();
+        assert_eq!(active_prefix(&prefix), prefix);
+        fs::write(prefix.join(".retired"), b"").unwrap();
+        let next = active_prefix(&prefix);
+        assert_ne!(next, prefix);
+        fs::create_dir(&next).unwrap();
+        assert_eq!(active_prefix(&prefix), next);
+        assert_eq!(fs::read(root.join("room")).unwrap(), b"kept");
+        fs::remove_dir_all(root).unwrap();
+    }
 }

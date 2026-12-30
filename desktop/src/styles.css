@@ -91,3 +91,14 @@ progress {width:100%;accent-color:var(--copper)}
   label:not(.caption) {min-height:58px;padding-block:9px}
   aside section {margin-top:16px}
 }
+
+
+.acknowledge {display:flex;align-items:center;gap:12px}
+.acknowledge input {accent-color:var(--copper);flex:none}
+label:focus-within {outline:2px solid var(--green);outline-offset:3px}
+code {overflow-wrap:anywhere}
+@media (max-width:900px) {
+  main, footer {padding-inline:22px}
+  footer {gap:8px;flex-wrap:wrap}
+  footer button {padding:10px 14px}
+}

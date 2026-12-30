@@ -60,7 +60,7 @@ def stage():
             digest.update(lock.read_bytes())
             shutil.copyfile(lock, resources / f"{device}.{suffix}")
         (resources / f"{device}.version").write_text(digest.hexdigest()[:16])
-    for file in ("bridge.py", "server.py"):
+    for file in ("bridge.py", "server.py", "memory_budget.py"):
         shutil.copyfile(base / file, resources / file)
     sources = ["habitat/habitat", "modulo/modulo", "modulo/community/vectors.yaml",
                "afterlife/src/afterlife", "LICENSE", "THIRD_PARTY_NOTICES.md", "afterlife/LICENSE", "afterlife/LICENSES"]

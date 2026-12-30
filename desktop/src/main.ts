@@ -7,10 +7,14 @@ type Choice = {device: Device, installed: boolean};
 type Machine = {os: string, arch: string, cpu: string, ram: number, available: number,
   disk: number | null, profiles: Choice[], path: string, existing: boolean};
 type Profile = {name: string, dtype: string, vram: number, context_tokens: number, max_new_tokens: number, mps_detected?: boolean};
-type Review = {names: string[], model: string, sharing: Sharing, dtype: string, device: Device, context: number};
-type Report = {profile: Profile, cached: string[], light: string | null, existing?: Review, confirm?: boolean};
+type Estimate = {download:number|null, peak:number|null, weights:number|null, cache:number|null,
+  source:string, fits:boolean, warnings:string[]};
+type Details = {arch:string, cores:number, threads:number, capability:string, unified:boolean,
+  gpu_free?:number, gpu_total?:number, available:number, total:number, disk:number};
+type Review = {room?:string, separate?:boolean, estimate?:Estimate, names: string[], model: string, sharing: Sharing, dtype: string, device: Device, context: number};
+type Report = {recommended:string, estimates:Record<string,Estimate>, hardware:Details, rooms:string[], estimate?:Estimate, profile: Profile, cached: string[], light: string | null, existing?: Review, confirm?: boolean};
 type Progress = {stage: string, done?: number, total?: number};
-type Action = "install" | "inspect" | "review" | "create" | "serve";
+type Action = "repair" | "install" | "inspect" | "review" | "create" | "restore" | "serve";
 
 const form = document.querySelector("form")!;
 const main = document.querySelector("main")!;
@@ -30,10 +34,14 @@ const stages: Record<string, string> = {
 let machine: Machine;
 let device: Device = "cpu";
 let report: Report;
+let separate = false;
+let reviewSaved = false;
+let selectedRoom: string | undefined;
 let model = "";
 let custom = "";
 let names = ["ash", "birch", "elm"];
 let count = 1;
+let configuredDevice: Device | undefined;
 let consent: Sharing | undefined;
 let summary: Review;
 let page = 0;
@@ -82,7 +90,7 @@ function screen(index: number, title: string, text: string, primary: string, act
     submit.type="submit";
   }
   main.scrollTop=0;
-  main.focus();
+  main.focus({preventScroll:true});
 }
 form.onsubmit = event => {
   event.preventDefault();
@@ -101,7 +109,12 @@ function radio(group:string,value:string,title:string,detail:string,tag:string,c
   option.value=value;
   option.checked=checked;
   option.required=true;
-  option.onchange=set;
+  option.onchange=()=>{
+    set();
+    if(!option.isConnected && document.activeElement===main) {
+      main.querySelector<HTMLInputElement>('input[name="'+group+'"]:checked')?.focus();
+    }
+  };
   const body=add(card,"div");
   add(body,"b",title);
   if(detail) add(body,"div",detail);
@@ -135,7 +148,8 @@ function issue(error:unknown) {
 function progress({stage,done,total}:Progress){
   if(stage==="load"){
     busy=false;
-    failure("The model could not load. Free memory or restore the matching weights in the local cache, then retry.",launch,welcome);
+    failure("The model could not load. Free memory and retry, or check for missing files.",launch,welcome);
+    button(main,"Download missing files for "+summary.model,restore);
     return;
   }
   if(stage==="lost") {
@@ -167,13 +181,20 @@ async function run<T>(action:Action, settings:unknown, success:(data:T)=>void, r
   if(busy) return;
   busy=true;
   if(action!=="review") {
-    const install=action==="install" || action==="inspect";
+    const install=action==="repair" || action==="install" || action==="inspect";
     screen(install ? 1 : action==="create" ? 4 : 5,
       install?"Install Habitat":action==="create"?"Initialize Habitat":"Opening the Conservatory",
       install?"Habitat checks this runtime on your computer.":action==="create"?"Keep Habitat open. Retry reuses files already in the model cache.":"Habitat is checking the local room and its connection.",
       "",()=>{});
     add(main,"section");
     progress({stage:install?"inspect":action==="create"?"weights":action});
+    if(machine?.existing && action==="inspect" && !separate) {
+      const reviewButton=button(footer,"Review stored room",()=>{
+        reviewSaved=true;
+        reviewButton.textContent="Review selected";
+        reviewButton.disabled=true;
+      });
+    }
   }else{
     form.querySelectorAll("button").forEach(b=>b.disabled=true);
   }
@@ -186,7 +207,13 @@ async function run<T>(action:Action, settings:unknown, success:(data:T)=>void, r
     if(action==="review") {
       form.querySelectorAll("button").forEach(b=>b.disabled=false);
       issue(error);
-    }else failure(error,retry,back);
+    }else {
+      failure(error,retry,back);
+      if((action==="inspect" || action==="serve") && String(error).includes("runtime")){
+        add(main,"p","If inference packages are damaged, install a fresh copy. This uses additional space and keeps the old runtime, room and model cache.");
+        button(main,"Repair runtime",()=>install(true));
+      }
+    }
   }
 }
 const gib=(value:number|null)=>value==null?"unknown":(value/2**30).toFixed(1)+" GiB";
@@ -214,9 +241,12 @@ function welcome(){
   tip("Local storage",machine.path);
   add(main,"p","These runtime profiles are under evaluation. Allow several GB for dependencies. Model weights download separately after review. Training is disabled.");
 }
-function install(){
-  const installed=machine.profiles.find(p=>p.device===device)?.installed;
-  run<Report>(installed?"inspect":"install",null,result=>{
+function install(repair=false){
+  const choice=machine.profiles.find(p=>p.device===device);
+  if(repair && choice) choice.installed=false;
+  const action=repair?"repair":choice?.installed?"inspect":"install";
+  run<Report>(action,{separate,room:selectedRoom},result=>{
+    if(choice && (!result.existing || result.existing.device===device)) choice.installed=true;
     report=result;
     if(result.existing){
       summary=result.existing;
@@ -224,39 +254,102 @@ function install(){
         device=summary.device;
         if(machine.profiles.some(p=>p.device===device && p.installed)) install();
         else welcome();
-      }else if(result.confirm){
-        screen(4,"Existing Habitat found","Review the saved room and sharing permissions before the agents wake.","Use existing configuration",launch,welcome);
-        add(main,"h2",summary.model);
-        add(main,"code",[summary.device.toUpperCase(),summary.dtype,summary.names.join(", ")].join(" · "));
-        tip(...sharing[summary.sharing] as [string,string]);
-        add(main,"p","Habitat keeps the existing configuration and stores. Training is disabled.");
+      }else if(reviewSaved || result.confirm || !result.estimate?.fits || result.rooms.length>1){
+        savedRoom();
       }else launch();
       return;
     }
-    model=report.profile.name;
-    count=device==="cuda" && !machine.os.startsWith("Windows") ? 2 : 1;
+    if(configuredDevice!==device){
+      configuredDevice=device;
+      model=report.recommended || report.profile.name;
+      count=device==="cuda" && !machine.os.startsWith("Windows") ? 2 : 1;
+    }
     hardware();
-  },install,welcome);
+  },()=>install(),welcome);
 }
+function memory(estimate?:Estimate){
+  if(!estimate) return;
+  if(estimate.peak!=null) {
+    add(main,"code",gib(estimate.download)+" weight files · about "+gib(estimate.peak)+" peak "+(device==="cuda"?"GPU":"system")+" memory");
+    add(main,"p",gib(estimate.weights)+" for weights and up to "+gib(estimate.cache)+" for context. All agents take turns on one model.");
+  }
+  if(estimate.warnings.length) tip("Check available resources", estimate.warnings.join(" "));
+  if(estimate.peak!=null) {
+    add(main,"p","This estimate allows room for the operating system and temporary buffers. Actual use varies.");
+  }
+}
+function restore(){
+  run("restore",summary,launch,restore,welcome);
+}
+function acknowledgeRisk(estimate?:Estimate){
+  if(estimate && !estimate.fits) {
+    const note=add(main,"label");
+    note.className="acknowledge";
+    const check=add(note,"input");
+    check.type="checkbox";
+    check.required=true;
+    add(note,"span","I understand the memory risk and want to use this model.");
+  }
+}
+function savedRoom(){
+  screen(4,"Open your room","Check the model, agents and sharing before they wake.","Use existing configuration",()=>{if(form.reportValidity()) launch();},welcome);
+  add(main,"h2",summary.model);
+  add(main,"code",[summary.device.toUpperCase(),summary.dtype,summary.names.join(", ")].join(" · "));
+  memory(report.estimate);
+  acknowledgeRisk(report.estimate);
+  if(!report.estimate?.fits){
+    add(main,"p","Habitat will use your original model only if you open this room. A smaller model needs its own room.");
+  }
+  tip(...sharing[summary.sharing] as [string,string]);
+  add(main,"p","Choosing another model creates new stores. The original room, conversation and adapters stay together.");
+  button(main,"Choose a model for a separate room",()=>{
+    separate=true;
+    consent=undefined;
+    names=Array.from(new Set([...summary.names, "ash", "birch", "elm"])).slice(0,3);
+    configuredDevice=undefined;
+    custom="";
+    selectedRoom=undefined;
+    install();
+  });
+  for(const id of report.rooms){
+    if(id!==summary.room) button(main,id==="room"?"Review original room":"Review saved room "+id.slice(-6),
+      ()=>{selectedRoom=id;separate=false;install();});
+  }
+}
+
 function hardware(){
   const p=report.profile;
-  screen(1,"Check your hardware","The inference packages loaded and the tensor check passed. Model compatibility is checked when the weights load.","Continue",models,welcome);
+  screen(1,"Check your hardware","Habitat verified the runtime on this computer. Review memory use before you download the weights.","Continue",models,welcome);
   radio("hardware",device,device==="cpu"?"CPU only":"NVIDIA CUDA",device==="cpu"?machine.cpu:gib(p.vram*2**30)+" GPU memory","Detected",true,()=>{});
-  if(p.mps_detected) add(main,"p","Metal is available. This profile uses CPU while MPS is under evaluation.");
-  add(main,"h2","Habitat preset");
-  add(main,"code",p.name+" · "+p.dtype+" · "+p.context_tokens.toLocaleString()+" context tokens");
+  if(p.mps_detected) add(main,"p","Metal is available. Habitat uses the CPU while we check model compatibility with Metal.");
+  if(report.hardware){
+    const h=report.hardware;
+    add(main,"code",[h.arch,h.capability,h.cores+" physical cores",h.threads+" math threads"].join(" · "));
+    add(main,"p",gib(h.available)+" available of "+gib(h.total)+(h.unified?" shared with graphics.":" RAM.")+
+      (h.gpu_total?" "+gib(h.gpu_free??null)+" free of "+gib(h.gpu_total)+" video memory.":""));
+  }
+  add(main,"h2",report.estimates?.[report.recommended]?.fits ? "Suggested model" : "Smaller option to review");
+  add(main,"code",(report.recommended||p.name)+" · "+p.dtype+" · "+p.context_tokens.toLocaleString()+" context tokens");
+  memory(report.estimates?.[report.recommended]);
+  if(report.estimates?.[report.recommended]?.fits===false){
+    add(main,"p","No tested fit is guaranteed with the memory available now. Review a smaller model before starting.");
+  }
   tip("Before you choose",device==="cpu"?"Allow extra time for the first wake. A smaller model can reduce memory use.":"Check model access and memory. To use CPU, go back and choose CPU only.");
 }
 function models(){
   const {profile:p,cached,light}=report;
   screen(2,"Choose a model","All agents share these base weights. Cached files may need additional downloads.","Continue",agents,hardware);
-  for(const id of new Set([p.name,light,...cached])){
+  for(const id of new Set([report.recommended,p.name,light,...cached])){
     if(!id) continue;
-    radio("model",id,id,cached.includes(id)?"Weights found locally":"Download from Hugging Face",
-        id===p.name?"Preset":id===light?"Lightweight":"Cached",model===id,()=>{model=id;models();});
+    const size=report.estimates?.[id];
+    const label=size?.peak ? "About "+gib(size.peak)+" peak · "+gib(size.download)+" weights" : "Memory use unknown";
+    const flag=id===report.recommended && size?.fits?"Suggested":size?.fits===false?"Check memory":id===light?"Smaller":"";
+    radio("model",id,id,label+(cached.includes(id)?" · Local cache":" · Download"),flag,
+      model===id,()=>{model=id;models();});
   }
   radio("model","custom","Custom Hugging Face model","Enter the exact owner and repository name.","Custom",!model,()=>{model="";models();});
   if(!model) field("Hugging Face model ID",custom,value=>custom=value).focus();
+  if(model && report.estimates?.[model]?.warnings.length) tip("Before loading",report.estimates[model].warnings.join(" "));
   tip("Model access","Use a public model with Safetensors weights. Check the license first. Restricted models require access and may fail to download.");
   add(main,"code",device.toUpperCase()+" · "+p.context_tokens.toLocaleString()+" context tokens · up to "+p.max_new_tokens+" new tokens");
 }
@@ -266,7 +359,11 @@ function agents(){
   const group=add(main,"div");
   group.className="counts";
   for (const n of [1,2,3]){
-    const option=button(group,String(n),()=>{count=n;agents();});
+    const option=button(group,String(n),()=>{
+      count=n;
+      agents();
+      main.querySelector<HTMLButtonElement>('button[aria-pressed=true]')?.focus();
+    });
     option.setAttribute("aria-pressed",String(n===count));
     option.setAttribute("aria-label",n===1?"1 agent":n+" agents");
   }
@@ -274,7 +371,7 @@ function agents(){
   tip("Naming rules","Start with a letter. Use lowercase letters, numbers, hyphens or underscores. Names must be unique.");
 }
 function validate(){
-  run<Review>("review",{names:names.slice(0,count),model:model||custom.trim(),sharing:consent||"off"},result=>{
+  run<Review>("review",{names:names.slice(0,count),model:model||custom.trim(),sharing:consent||"off",separate},result=>{
     summary=result;
     review();
   },validate);
@@ -284,6 +381,9 @@ function review(){
   add(main,"h2",summary.model);
   add(main,"code",[summary.device.toUpperCase(),summary.dtype,summary.context.toLocaleString()+" context tokens",summary.names.join(", ")].join(" · "));
   add(main,"code","Training disabled · "+gib(machine.disk)+" free at last check");
+  memory(summary.estimate);
+  acknowledgeRisk(summary.estimate);
+  if(separate) tip("New room","This creates separate stores. You can reopen the original room on launch.");
   add(main,"small","Modulo Commons");
   for (const [key,[title,detail]] of Object.entries(sharing)){
     radio("sharing",key,title,detail,key==="public"?"Public":"",key===consent,()=>{consent=key as Sharing;});
@@ -291,7 +391,7 @@ function review(){
   tip("Download and start","Habitat downloads missing model files into its local cache. The first wake can take several minutes. Agents wake automatically after launch.");
 }
 function create(){
-  if(!consent) return;
+  if(!consent || !form.reportValidity()) return;
   summary.sharing=consent;
   run<Review>("create",summary,result=>{
     summary=result;
@@ -304,6 +404,9 @@ function launch(){
 }
 async function start(){
   try{
+    separate=false;
+    reviewSaved=false;
+    selectedRoom=undefined;
     machine=await invoke<Machine>("hardware");
     const saved=machine.profiles.find(p=>p.installed);
     device=saved?.device??"cpu";

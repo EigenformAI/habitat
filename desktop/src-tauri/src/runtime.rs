@@ -1,4 +1,6 @@
 use crate::windows;
+#[cfg(windows)]
+use ::windows::Win32::System::Threading::CREATE_NO_WINDOW;
 use process_wrap::std::*;
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -102,7 +104,9 @@ impl ManagerState {
         #[cfg(unix)]
         wrapped.wrap(ProcessGroup::leader());
         #[cfg(windows)]
-        wrapped.wrap(CreationFlags(0x08000000)).wrap(JobObject);
+        wrapped
+            .wrap(CreationFlags(CREATE_NO_WINDOW))
+            .wrap(JobObject);
         *slot = Some(wrapped.spawn().map_err(|e| {
             format!(
                 "Cannot start the managed runtime ({:?}). Repair the installation.",

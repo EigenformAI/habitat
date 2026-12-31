@@ -1,0 +1,5 @@
+services:
+  modulo-commons-web:
+    volumes:
+      - /home/modulo-commons/status:/run/commons-status:ro
+      - /etc/modulo-commons/site.conf:/etc/nginx/conf.d/default.conf:ro

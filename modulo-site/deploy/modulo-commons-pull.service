@@ -1,0 +1,11 @@
+[Unit]
+Description=Validate and deploy Modulo Commons from main
+After=docker.service network-online.target
+Wants=docker.service network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/python3 -I /etc/modulo-commons/pull.py
+Environment=GIT_TERMINAL_PROMPT=0
+TimeoutStartSec=20min
+UMask=0077

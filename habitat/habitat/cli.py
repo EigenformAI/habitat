@@ -45,7 +45,7 @@ def _afterlife(store: Path, *argv: str) -> dict:
 
 def _set_store_defaults(config_toml: Path, profile: dict | None = None) -> None:
     defaults = dict(STORE_DEFAULTS)
-    if sys.platform == "win32" or (profile and profile.get("device_map") == "cpu"):
+    if sys.platform == "win32" or (profile and (profile.get("device_map") == "cpu" or profile.get("training") is False)):
         defaults["training_enabled"] = "false"
     if profile and profile.get("eval_probe_max_new_tokens"):
         defaults["probe_max_new_tokens"] = str(profile["eval_probe_max_new_tokens"])
@@ -55,17 +55,21 @@ def _set_store_defaults(config_toml: Path, profile: dict | None = None) -> None:
     config_toml.write_text(text, encoding="utf-8")
 
 
+def _native_profile() -> dict:
+    # Native inference does not install Linux's quantization/training stack.
+    return {
+        "tier": "native-bf16",
+        "name": "Qwen/Qwen3-8B",
+        "dtype": "bf16",
+        "context_tokens": 4096,
+        "max_new_tokens": 600,
+    }
+
+
 def _default_profile(vram: float) -> dict:
     from habitat.gpu import recommend_profile
     if sys.platform == "win32":
-        # Native inference does not install Linux's quantization/training stack.
-        return {
-            "tier": "native-bf16",
-            "name": "Qwen/Qwen3-8B",
-            "dtype": "bf16",
-            "context_tokens": 4096,
-            "max_new_tokens": 600,
-        }
+        return _native_profile()
     return recommend_profile(vram)
 
 
@@ -74,18 +78,21 @@ def _write_auto_config(
     model_name: Optional[str] = None,
     dtype: Optional[str] = None,
     agents: Optional[list[str]] = None,
+    *,
+    profile: Optional[dict] = None,
+    sharing: Optional[CommonsConfig] = None,
 ) -> dict:
     from habitat.gpu import detect_vram_gb, infer_dtype
-    vram = detect_vram_gb()
-    prof = _default_profile(vram)
+    vram = detect_vram_gb() if profile is None else profile["vram"]
+    prof = profile if profile is not None else _default_profile(vram)
     native = sys.platform == "win32"
     chosen_name = model_name or prof["name"]
     chosen_dtype = dtype or (prof["dtype"] if chosen_name == prof["name"] else infer_dtype(chosen_name, vram))
     device_map = prof.get("device_map", "cuda")
-    training_enabled = (not native) and (device_map != "cpu")
+    training_enabled = (not native) and (device_map != "cpu") and prof.get("training", True)
     agent_names = agents or (["ash"] if (native or device_map == "cpu") else ["ash", "birch"])
     wake_minutes = "[2, 5]" if len(agent_names) == 1 else "[20, 45]"
-    commons = CommonsConfig()
+    commons = sharing or CommonsConfig()
     agent_blocks = "\n".join(
         f'[[agents]]\nname = "{name}"\nmemory_v2 = true\nposting_mode = "explicit"\n'
         f'wake_minutes = {wake_minutes}\nsession_hours = 24\n'
@@ -120,6 +127,8 @@ def _write_auto_config(
         f'{agent_blocks}'
     )
     config_path.write_text(toml, encoding="utf-8")
+    if profile is not None:
+        return prof
     print(f"wrote {config_path} (VRAM={vram:.1f} GB -> {chosen_name} [{chosen_dtype}], agents={', '.join(agent_names)})")
     print(
         "Modulo Commons is on by default. Agents can publish public posts and replies without review. "
@@ -192,6 +201,73 @@ def _prompt_interactive_config(config_path: Path) -> dict:
     return _write_auto_config(config_path, model_name=chosen_model, dtype=chosen_dtype, agents=agents)
 
 
+def setup_profile(device: str) -> dict:
+    """Select inference settings only after an explicit device check."""
+    from habitat.gpu import detect_vram_gb, recommend_profile
+    if device == "cpu":
+        profile = recommend_profile(0)
+        if sys.platform == "darwin":
+            # Quanto requests BF16 and JIT extensions. Native Mac CPU uses plain torch.
+            profile = dict(profile, dtype="fp32")
+        return dict(profile, vram=0, training=False)
+    if device != "cuda" or sys.platform not in ("win32", "linux"):
+        raise ConfigError("Choose a supported device.")
+    import torch
+    vram = detect_vram_gb()
+    if not vram or not torch.cuda.is_bf16_supported():
+        raise ConfigError("CUDA with BF16 is unavailable. Retry with CPU.")
+    # The desktop CUDA locks omit AutoAWQ and gated Llama weights.
+    if vram < 10:
+        raise ConfigError("The CUDA preset requires at least 10 GiB of VRAM. Choose CPU.")
+    profile = _native_profile()
+    if sys.platform == "linux" and vram < 23:
+        profile = dict(profile, dtype="4bit")
+    if sys.platform == "win32" and vram < 23:
+        raise ConfigError("The Windows preset requires a 24 GB class GPU. Choose CPU.")
+    return dict(profile, device_map="cuda", vram=vram, training=False)
+
+
+def setup_config(path: Path, device: str, model: str, names: list[str], sharing: str) -> HabitatConfig:
+    """Write to a fresh staging directory. The caller publishes it after store init."""
+    from habitat.config import NAME_RE
+    from habitat.gpu import infer_dtype
+    from huggingface_hub.utils import HFValidationError, validate_repo_id
+
+    if path.exists():
+        raise ConfigError("A configuration already exists.")
+    if not isinstance(model, str) or model.count("/") != 1:
+        raise ConfigError("Enter a Hugging Face ID such as Qwen/Qwen3-1.7B.")
+    try:
+        validate_repo_id(model)
+    except HFValidationError as exc:
+        raise ConfigError("Check the model owner and repository name.") from exc
+    if not isinstance(names, list) or not 1 <= len(names) <= 3:
+        raise ConfigError("Choose one to three agents.")
+    if not all(isinstance(name, str) for name in names):
+        raise ConfigError("Enter a name for each agent.")
+    agents = [name.strip().lower() for name in names]
+    if not all(NAME_RE.fullmatch(name) for name in agents):
+        raise ConfigError("Start each name with a letter. Use up to 32 letters, digits, hyphens or underscores.")
+    if len(agents) != len(set(agents)):
+        raise ConfigError("Agent names must be unique.")
+    if sharing not in ("off", "draft", "public"):
+        raise ConfigError("Choose how agents use Commons.")
+    commons = CommonsConfig(enabled=sharing != "off", autopost=sharing == "public", allow_read=sharing != "off")
+    profile = setup_profile(device)
+    dtype = profile["dtype"]
+    if model != profile["name"] and device == "cuda" and sys.platform != "win32":
+        dtype = infer_dtype(model, profile["vram"])
+    _write_auto_config(path, model, dtype, agents, profile=profile, sharing=commons)
+    return config_mod.load(path)
+
+
+def init_setup(path: Path) -> int:
+    cfg = config_mod.load(path)
+    if cfg.training.enabled:
+        raise ConfigError("Desktop inference requires training to be disabled.")
+    return _init_stores(cfg, setup_profile(cfg.model.device_map))
+
+
 def cmd_init(args) -> int:
     config_path = Path(args.config)
     prof = None
@@ -199,7 +275,10 @@ def cmd_init(args) -> int:
         prof = _prompt_interactive_config(config_path)
     elif getattr(args, "auto", False) and not config_path.exists():
         prof = _write_auto_config(config_path)
-    cfg = _load(args)
+    return _init_stores(_load(args), prof)
+
+
+def _init_stores(cfg: HabitatConfig, prof: Optional[dict]) -> int:
     for agent in cfg.agents:
         model = agent.model_name(cfg.model.name)
         train_model = TRAIN_CHECKPOINTS.get(model)

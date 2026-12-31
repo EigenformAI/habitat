@@ -1,0 +1,22 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "Habitat",
+  "version": "0.1.0",
+  "identifier": "org.eigenform.habitat",
+  "build": {
+    "beforeBuildCommand": "pnpm build",
+    "frontendDist": "../dist"
+  },
+  "app": {
+    "windows": [],
+    "security": {
+      "capabilities": ["setup"],
+      "csp": "default-src 'self'; connect-src ipc: http://ipc.localhost; style-src 'self'; frame-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'"
+    }
+  },
+  "bundle": {
+    "active": true,
+    "resources": ["resources/"],
+    "icon": ["icons/icon.png","icons/icon.icns","icons/icon.ico"]
+  }
+}

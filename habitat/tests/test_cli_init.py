@@ -100,3 +100,52 @@ def test_interactive_accepts_platform_defaults(tmp_path, monkeypatch, platform, 
     assert cfg.model.dtype == ("bf16" if platform == "win32" else "4bit")
     assert cfg.training.enabled is (platform != "win32")
     assert tomllib.loads(path.read_text(encoding="utf-8"))["commons"] == COMMONS_DEFAULTS
+
+
+def test_setup_explicit_cpu_on_windows(tmp_path, monkeypatch):
+    from afterlife.store import Store
+
+    monkeypatch.setattr(cli, "sys", SimpleNamespace(platform="win32", executable=sys.executable, stderr=sys.stderr))
+    path = tmp_path / "habitat.toml"
+    cfg = cli.setup_config(path, "cpu", "Qwen/Qwen3-1.7B", [" Ash ", "elm"], "off")
+    assert [a.name for a in cfg.agents] == ["ash", "elm"]
+    assert cfg.model.device_map == "cpu"
+    assert not cfg.commons.enabled and not cfg.commons.autopost and not cfg.training.enabled
+    assert cli.init_setup(path) == 0
+    for agent in cfg.agents:
+        saved = Store(agent.store).config()
+        assert saved.serve_model == cfg.model.name
+        assert not saved.operator.training_enabled
+    original = path.read_bytes()
+    with pytest.raises(config.ConfigError):
+        cli.setup_config(path, "cpu", "Qwen/Qwen3-4B", ["ash"], "public")
+    assert path.read_bytes() == original
+
+
+@pytest.mark.parametrize("model,agents", [
+    ('owner/model"\n[training]', ["ash"]), ("abc/../../data", ["ash"]),
+    ("org/model", ["ash", "ASH"]), ("org/model", ["1name"]), ("org/model", []),
+])
+def test_setup_rejects_unsafe_input_before_writes(tmp_path, model, agents):
+    path = tmp_path / "habitat.toml"
+    with pytest.raises(config.ConfigError):
+        cli.setup_config(path, "cpu", model, agents, "off")
+    assert not path.exists()
+
+
+@pytest.mark.parametrize("vram, expected", [(8, None), (16, "4bit"), (24, "bf16")])
+def test_setup_linux_cuda_uses_packaged_quantizers(monkeypatch, vram, expected):
+    from habitat import gpu
+
+    monkeypatch.setattr(cli, "sys", SimpleNamespace(platform="linux"))
+    monkeypatch.setattr(gpu, "detect_vram_gb", lambda: vram)
+    cuda = SimpleNamespace(is_bf16_supported=lambda: True)
+    monkeypatch.setitem(sys.modules, "torch", SimpleNamespace(cuda=cuda))
+    if expected is None:
+        with pytest.raises(config.ConfigError):
+            cli.setup_profile("cuda")
+    else:
+        profile = cli.setup_profile("cuda")
+        assert profile["name"] == "Qwen/Qwen3-8B"
+        assert profile["dtype"] == expected
+        assert profile["training"] is False

@@ -1,0 +1,14 @@
+{
+  "identifier": "setup",
+  "description": "Only bundled setup can receive provisioning updates.",
+  "webviews": [
+    "setup"
+  ],
+  "permissions": [
+    "core:event:allow-listen",
+    "core:event:allow-unlisten",
+    "allow-hardware",
+    "allow-operate",
+    "allow-quit"
+  ]
+}

@@ -1,0 +1,132 @@
+name: Build Habitat Desktop
+
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - '.github/workflows/desktop.yml'
+      - 'desktop/**'
+      - '!desktop/docs/**'
+      - '!desktop/prompts/**'
+      - '!desktop/*.md'
+      - 'habitat/habitat/**'
+      - 'modulo/modulo/**'
+      - 'modulo/community/vectors.yaml'
+      - 'afterlife/src/afterlife/**'
+      - 'LICENSE'
+      - 'THIRD_PARTY_NOTICES.md'
+      - 'afterlife/LICENSE'
+      - 'afterlife/LICENSES/**'
+      - 'habitat/pyproject.toml'
+      - 'afterlife/pyproject.toml'
+      - 'modulo/pyproject.toml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# Replace outdated PR builds. Explicit manual runs are independent.
+concurrency:
+  group: desktop-${{ github.event_name }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  installer:
+    name: ${{ matrix.artifact }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: macos-15-intel
+            artifact: habitat-macos-x86_64-dmg
+            arch: x86_64
+            package: dmg
+          - runner: macos-15
+            artifact: habitat-macos-arm64-dmg
+            arch: arm64
+            package: dmg
+          - runner: windows-2022
+            artifact: habitat-windows-x86_64-nsis
+            arch: AMD64
+            package: nsis
+          - runner: ubuntu-24.04
+            artifact: habitat-linux-x86_64-deb
+            arch: x86_64
+            package: deb
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 90
+    defaults:
+      run:
+        working-directory: desktop
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '22'
+          package-manager-cache: false
+      - uses: pnpm/action-setup@v6
+        with:
+          version: 10
+      # macOS and Windows runners provide Xcode and MSVC/Windows SDK respectively.
+      - name: Install Linux WebView build dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y build-essential file libxdo-dev libwebkit2gtk-4.1-dev \
+            libayatana-appindicator3-dev librsvg2-dev libssl-dev patchelf
+      - name: Check native architecture
+        shell: python
+        run: |
+          import platform
+          actual = platform.machine()
+          if actual != "${{ matrix.arch }}":
+              raise SystemExit(f"Expected ${{ matrix.arch }}, got {actual}")
+      - run: rustup default stable
+      - run: pnpm install --frozen-lockfile
+      - name: Check every runtime recipe and model recommendation offline
+        shell: bash
+        run: |
+          python -I -B -m unittest discover -s runtime -p test_recipes.py -v
+          python -I -B -m unittest discover -s runtime -p test_budget.py -v
+      - name: Stage native runtime resources
+        run: python runtime/prepare.py
+      - run: pnpm typecheck
+      # The Tauri build stages the frontend before the Rust tests embed it.
+      - name: Bundle the native installer
+        run: pnpm tauri build --bundles ${{ matrix.package }}
+      - run: cargo test --locked --manifest-path src-tauri/Cargo.toml
+      - name: Check package inputs and checksum the installer
+        shell: python
+        run: |
+          from pathlib import Path
+          from hashlib import file_digest
+          from subprocess import run
+          resources = Path("src-tauri/resources")
+          manager = "Library/bin/micromamba.exe" if "${{ matrix.package }}" == "nsis" else "bin/micromamba"
+          run([str((resources / manager).resolve()), "--version"], check=True)
+          for source in ("server.py", "bridge.py", "memory_budget.py"):
+              if (resources / source).read_bytes() != (Path("runtime") / source).read_bytes():
+                  raise SystemExit(f"Outdated bundled source {source}")
+          suffix = {"nsis": "exe", "deb": "deb", "dmg": "dmg"}["${{ matrix.package }}"]
+          installer, = Path("src-tauri/target/release/bundle/${{ matrix.package }}").glob(f"*.{suffix}")
+          with installer.open("rb") as stream:
+              digest = file_digest(stream, "sha256").hexdigest()
+          installer.with_name(installer.name + ".sha256").write_text(
+              f"{digest}  {installer.name}\n", encoding="utf-8", newline="\n"
+          )
+      - name: Upload installer and checksum
+        uses: actions/upload-artifact@v6
+        with:
+          name: ${{ matrix.artifact }}
+          compression-level: 0
+          if-no-files-found: error
+          path: |
+            desktop/src-tauri/target/release/bundle/${{ matrix.package }}/*.dmg
+            desktop/src-tauri/target/release/bundle/${{ matrix.package }}/*.deb
+            desktop/src-tauri/target/release/bundle/${{ matrix.package }}/*.exe
+            desktop/src-tauri/target/release/bundle/${{ matrix.package }}/*.sha256

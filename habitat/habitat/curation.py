@@ -158,11 +158,14 @@ def unstar_trace(
                 if src.get("trajectory_ref") == tid:
                     eid = exp["experience_id"]
                     if latest.get(eid, {}).get("status") == "selected":
+                        ts = utc_now()
                         store.append(store.decisions_path, {
                             "experience_id": eid,
+                            "decision": "reject",
                             "status": "retired",
                             "reason": (reason or "unstarred by agent").strip()[:300],
-                            "decided_at": utc_now(),
+                            "created_at": ts,
+                            "decided_at": ts,
                         })
                         retired_consolidated += 1
 
@@ -281,9 +284,11 @@ def _prune_selected(store: Any, max_selected_rows: int, batch_id: str, now_ts: s
     for eid in active_selected[:excess]:
         store.append(store.decisions_path, {
             "experience_id": eid,
+            "decision": "defer",
             "status": "retired",
             "reason": f"FIFO replay cap ({max_selected_rows} rows)",
             "batch_id": batch_id,
+            "created_at": now_ts,
             "decided_at": now_ts,
         })
     return excess
@@ -332,12 +337,15 @@ def prepare_consolidation_batch(
         if exp["experience_id"] not in existing_ids:
             store.append(store.experiences_path, exp)
             existing_ids.add(exp["experience_id"])
+        ts = utc_now()
         store.append(store.decisions_path, {
             "experience_id": exp["experience_id"],
+            "decision": "nominate" if status == "selected" else "defer",
             "status": status,
             "reason": star_item.get("reason") or f"starred ({star_item.get('skill_tag', 'general')})",
             "batch_id": batch_id,
-            "decided_at": utc_now(),
+            "created_at": ts,
+            "decided_at": ts,
         })
         if status == "eval_only":
             dynamic_probes.append({

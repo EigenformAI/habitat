@@ -18,7 +18,7 @@ from fastapi.responses import FileResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
-from habitat import commons_tool, memory, state_view, training
+from habitat import commons_tool, curation, memory, state_view, training
 from habitat.config import AgentConfig, HabitatConfig
 from habitat.gpu import Broker, ModelHost, detect_vram_gb, hf_loader
 from habitat.research_block import ResearchMind
@@ -308,6 +308,13 @@ class WebHabitat:
                 continue
             if self.cfg.training.allowed_hours and datetime.now().hour not in self.cfg.training.allowed_hours:
                 continue
+            for a in self.cfg.agents:
+                if not a.memory_v2:
+                    continue
+                try:
+                    curation.prepare_consolidation_batch(a.home, a.store)
+                except Exception:
+                    log.exception("%s: failed to prepare consolidation batch", a.name)
             due = training.pick(stores, self.last_trained)
             if not due:
                 continue

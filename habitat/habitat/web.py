@@ -312,7 +312,7 @@ class WebHabitat:
                 if not a.memory_v2:
                     continue
                 try:
-                    curation.prepare_consolidation_batch(a.home, a.store)
+                    curation.prepare_consolidation_batch(a.home, a.store, method="asft")
                 except Exception:
                     log.exception("%s: failed to prepare consolidation batch", a.name)
             due = training.pick(stores, self.last_trained)
